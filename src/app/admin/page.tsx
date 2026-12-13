@@ -1,27 +1,117 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import styles from "./page.module.css";
 import Link from "next/link";
-import { ArrowLeft, Save, ExternalLink, Plus, Trash2, LogOut, ChevronsUpDown, Check, Search, RefreshCw, Eye, EyeOff, Edit3, UploadCloud, Image as ImageIcon, ImagePlus, X, RefreshCcw } from "lucide-react";
+import {
+  ArrowLeft,
+  Save,
+  ExternalLink,
+  Plus,
+  Minus,
+  Trash2,
+  LogOut,
+  ChevronsUpDown,
+  Check,
+  Search,
+  Eye,
+  EyeOff,
+  Edit3,
+  UploadCloud,
+  Image as ImageIcon,
+  ImagePlus,
+  X,
+  RefreshCcw,
+  ShoppingBag,
+  Package,
+  FileText,
+  Printer,
+  Menu,
+  Clock,
+  CheckCircle2,
+  DollarSign,
+  AlertTriangle,
+} from "lucide-react";
+
+const STATUS_LABELS: Record<string, string> = {
+  PENDING: "Pendiente por aprobación",
+  ACCEPTED: "Aceptado",
+  SHIPPING: "Envío en proceso",
+  DELIVERED: "Entregado al cliente",
+  REJECTED: "Rechazado",
+  ARCHIVED: "Archivado",
+};
+
+const SHIPPING_LABELS: Record<string, string> = {
+  PICKUP: "Retiro en Tienda / Pickup",
+  DELIVERY_VALENCIA: "Delivery Local (Valencia)",
+  ENVIOS_NACIONALES: "Envío Nacional",
+};
+
+const PAYMENT_LABELS: Record<string, string> = {
+  PAGO_MOVIL: "Pago Móvil",
+  TRANSFERENCIA: "Transferencia Bancaria",
+  ZELLE: "Zelle",
+  BINANCE: "Binance Pay / USDT",
+  EFECTIVO: "Efectivo",
+};
+
+function formatDate(dateStr?: string) {
+  if (!dateStr) return "—";
+  try {
+    return new Intl.DateTimeFormat("es-VE", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }).format(new Date(dateStr));
+  } catch {
+    return dateStr;
+  }
+}
+
+function formatEur(value: number) {
+  return `€${Number(value || 0).toFixed(2)} EUR`;
+}
+
+function formatBs(value: number) {
+  return `Bs. ${Number(value || 0).toLocaleString("es-VE", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
 
 export default function AdminPanel() {
   const [orders, setOrders] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
-  const [usdtRate, setUsdtRate] = useState<number>(40.5);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<"ORDENES" | "INVENTARIO">("ORDENES");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Filters & search
+  const [orderFilter, setOrderFilter] = useState<
+    "ACTIVE" | "PENDING" | "ACCEPTED" | "SHIPPING" | "DELIVERED" | "ARCHIVED"
+  >("ACTIVE");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [inventoryCategory, setInventoryCategory] = useState<"ALL" | "LENTES" | "ACCESORIOS">("ALL");
+  const [inventorySearch, setInventorySearch] = useState("");
+
+  // Modals
   const [productToDelete, setProductToDelete] = useState<number | null>(null);
-  const [activeTab, setActiveTab] = useState<'INVENTARIO' | 'PRODUCTOS' | 'PEDIDOS'>('PEDIDOS');
-  const [showArchived, setShowArchived] = useState(false);
-  
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showProductModal, setShowProductModal] = useState(false);
+  const [selectedOrderNote, setSelectedOrderNote] = useState<any | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+
   // Login state
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [loginUser, setLoginUser] = useState("");
   const [loginPass, setLoginPass] = useState("");
   const [loginError, setLoginError] = useState(false);
-  const [showLogoutModal, setShowLogoutModal] = useState(false);
 
-  // New product form
+  // Product form state
   const [newProductName, setNewProductName] = useState("");
   const [newProductColor, setNewProductColor] = useState("");
   const [newProductCollection, setNewProductCollection] = useState("");
@@ -33,19 +123,25 @@ export default function AdminPanel() {
   const [categorySearch, setCategorySearch] = useState("");
   const CATEGORIES = ["LENTES", "ACCESORIOS"];
 
+  const [mainImageFile, setMainImageFile] = useState<File | null>(null);
+  const [extraFiles, setExtraFiles] = useState<File[]>([]);
+  const [mainImagePreview, setMainImagePreview] = useState("");
+  const [extraPreviews, setExtraPreviews] = useState<string[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [existingMainImage, setExistingMainImage] = useState("");
+  const [existingExtraImages, setExistingExtraImages] = useState<string[]>([]);
+
   const fetchData = async () => {
     try {
-      const [resOrders, resSettings, resProducts] = await Promise.all([
-        fetch('/api/admin/orders'),
-        fetch('/api/settings'),
-        fetch('/api/products?all=true')
+      const [resOrders, resProducts] = await Promise.all([
+        fetch("/api/admin/orders"),
+        fetch("/api/products?all=true"),
       ]);
       const dataOrders = await resOrders.json();
-      const dataSettings = await resSettings.json();
       const dataProducts = await resProducts.json();
 
       if (dataOrders.orders) setOrders(dataOrders.orders);
-      if (dataSettings.rate) setUsdtRate(dataSettings.rate);
       if (dataProducts.products) setProducts(dataProducts.products);
     } catch (error) {
       console.error(error);
@@ -84,128 +180,110 @@ export default function AdminPanel() {
     setLoginPass("");
   };
 
-  const [syncingRate, setSyncingRate] = useState(false);
-
-  const handleSyncBcv = async () => {
-    setSyncingRate(true);
-    try {
-      const res = await fetch('/api/settings?refresh=true');
-      const data = await res.json();
-      if (data.rate) {
-        setUsdtRate(data.rate);
-        alert(`Tasa oficial del BCV (Euro) sincronizada: ${data.rate} Bs`);
-      }
-    } catch (e) {
-      alert("Error al sincronizar con el BCV");
-    } finally {
-      setSyncingRate(false);
-    }
+  // Product Form Helpers
+  const resetForm = () => {
+    setEditId(null);
+    setNewProductName("");
+    setNewProductColor("");
+    setNewProductCollection("");
+    setNewProductPrice("");
+    setNewProductStock("");
+    setNewProductDesc("");
+    setNewProductCategory("LENTES");
+    setCategoryOpen(false);
+    setCategorySearch("");
+    setMainImageFile(null);
+    setExtraFiles([]);
+    setMainImagePreview("");
+    setExtraPreviews([]);
+    setExistingMainImage("");
+    setExistingExtraImages([]);
   };
 
-  const handleUpdateRate = async () => {
-    try {
-      await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rate: usdtRate })
-      });
-      alert("Tasa actualizada correctamente");
-    } catch (error) {
-      alert("Error actualizando tasa");
-    }
+  const handleOpenNewProduct = () => {
+    resetForm();
+    setShowProductModal(true);
   };
 
-  const [mainImageFile, setMainImageFile] = useState<File | null>(null);
-  const [extraFiles, setExtraFiles] = useState<File[]>([]);
-  const [mainImagePreview, setMainImagePreview] = useState("");
-  const [extraPreviews, setExtraPreviews] = useState<string[]>([]);
-
-  const [uploadingFiles, setUploadingFiles] = useState(false);
-  const [editId, setEditId] = useState<number | null>(null);
-  const [existingMainImage, setExistingMainImage] = useState("");
-  const [existingExtraImages, setExistingExtraImages] = useState<string[]>([]);
+  const handleEdit = (p: any) => {
+    setEditId(p.id);
+    setNewProductName(p.name || "");
+    setNewProductColor(p.color || "");
+    setNewProductCollection(p.collection || "");
+    setNewProductPrice(String(p.price ?? ""));
+    setNewProductStock(String(p.stock ?? 0));
+    setNewProductDesc(p.description || "");
+    setNewProductCategory(p.category || "LENTES");
+    setExistingMainImage(p.image || "");
+    try {
+      setExistingExtraImages(JSON.parse(p.images || "[]"));
+    } catch {
+      setExistingExtraImages([]);
+    }
+    setMainImageFile(null);
+    setExtraFiles([]);
+    setMainImagePreview("");
+    setExtraPreviews([]);
+    setShowProductModal(true);
+  };
 
   const handleExtraFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (files && files.length > 0) {
       const newFiles = Array.from(files);
-      const newPreviews = newFiles.map(f => URL.createObjectURL(f));
-      setExtraFiles(prev => [...prev, ...newFiles]);
-      setExtraPreviews(prev => [...prev, ...newPreviews]);
+      const newPreviews = newFiles.map((f) => URL.createObjectURL(f));
+      setExtraFiles((prev) => [...prev, ...newFiles]);
+      setExtraPreviews((prev) => [...prev, ...newPreviews]);
     }
   };
 
   const handleRemoveNewExtra = (index: number) => {
-    setExtraFiles(prev => prev.filter((_, i) => i !== index));
-    setExtraPreviews(prev => prev.filter((_, i) => i !== index));
+    setExtraFiles((prev) => prev.filter((_, i) => i !== index));
+    setExtraPreviews((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleRemoveExistingExtra = (index: number) => {
-    setExistingExtraImages(prev => prev.filter((_, i) => i !== index));
+    setExistingExtraImages((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleEdit = (p: any) => {
-    setEditId(p.id);
-    setNewProductName(p.name);
-    setNewProductColor(p.color);
-    setNewProductCollection(p.collection || "");
-    setNewProductPrice(p.price.toString());
-    setNewProductStock(p.stock.toString());
-    setNewProductDesc(p.description);
-    setNewProductCategory(p.category || "UNISEX");
-    setExistingMainImage(p.image);
-    setExistingExtraImages(JSON.parse(p.images || "[]"));
-    setMainImageFile(null);
-    setExtraFiles([]);
-    setMainImagePreview("");
-    setExtraPreviews([]);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleCancelEdit = () => {
-    setEditId(null);
-    setNewProductName(""); setNewProductColor(""); setNewProductCollection(""); setNewProductPrice("");
-    setNewProductStock(""); setNewProductDesc(""); setNewProductCategory("UNISEX"); 
-    setMainImageFile(null); setExtraFiles([]);
-    setMainImagePreview(""); setExtraPreviews([]);
-    setExistingMainImage(""); setExistingExtraImages([]);
-  };
-
-  const handleAddProduct = async (e: React.FormEvent) => {
+  const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editId && !mainImageFile) return alert("Debes subir una imagen principal");
-    
+
     setUploadingFiles(true);
     try {
-      const keyRes = await fetch('/api/upload');
-      const keyData = await keyRes.json();
-      if (!keyData.key) throw new Error("API Key de ImgBB no encontrada en Vercel.");
-      const apiKey = keyData.key;
-
-      const uploadToImgBB = async (file: File) => {
-        const fd = new FormData();
-        fd.append("image", file);
-        const res = await fetch(`https://api.imgbb.com/1/upload?key=${apiKey}`, { method: 'POST', body: fd });
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error?.message || "Error de ImgBB");
-        return data.data.url;
-      };
-
       let mainImageUrl = existingMainImage;
-      if (mainImageFile) {
-        mainImageUrl = await uploadToImgBB(mainImageFile);
-      }
-
       const extraUrls: string[] = [...existingExtraImages];
-      if (extraFiles && extraFiles.length > 0) {
+
+      if (mainImageFile || extraFiles.length > 0) {
+        const keyRes = await fetch("/api/upload");
+        const keyData = await keyRes.json();
+        if (!keyData.key) throw new Error("API Key de ImgBB no encontrada en Vercel.");
+        const apiKey = keyData.key;
+
+        const uploadToImgBB = async (file: File) => {
+          const fd = new FormData();
+          fd.append("image", file);
+          const res = await fetch(`https://api.imgbb.com/1/upload?key=${apiKey}`, {
+            method: "POST",
+            body: fd,
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) throw new Error(data.error?.message || "Error de ImgBB");
+          return data.data.url;
+        };
+
+        if (mainImageFile) {
+          mainImageUrl = await uploadToImgBB(mainImageFile);
+        }
         for (let i = 0; i < extraFiles.length; i++) {
           extraUrls.push(await uploadToImgBB(extraFiles[i]));
         }
       }
 
-      const productRes = await fetch(editId ? `/api/products/${editId}` : '/api/products', {
-        method: editId ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const productRes = await fetch(editId ? `/api/products/${editId}` : "/api/products", {
+        method: editId ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: newProductName,
           color: newProductColor,
@@ -215,59 +293,58 @@ export default function AdminPanel() {
           description: newProductDesc,
           category: newProductCategory,
           image: mainImageUrl,
-          images: JSON.stringify(extraUrls)
-        })
+          images: JSON.stringify(extraUrls),
+        }),
       });
       if (!productRes.ok) throw new Error("Error guardando el producto en la base de datos.");
 
-      handleCancelEdit();
+      setShowProductModal(false);
+      resetForm();
       fetchData();
     } catch (error: any) {
       console.error(error);
-      alert(`Error añadiendo producto: ${error.message || error}`);
+      alert(`Error guardando producto: ${error.message || error}`);
     } finally {
       setUploadingFiles(false);
     }
   };
 
-  const handleDeleteProduct = async (id: number) => {
-    setProductToDelete(id);
-  };
-
   const confirmDeleteProduct = async () => {
     if (productToDelete === null) return;
     try {
-      await fetch(`/api/products/${productToDelete}`, { method: 'DELETE' });
+      await fetch(`/api/products/${productToDelete}`, { method: "DELETE" });
       fetchData();
-    } catch (error) {
+    } catch {
       alert("Error eliminando producto");
     } finally {
       setProductToDelete(null);
     }
   };
 
-  const handleUpdateStock = async (id: number, stock: number) => {
+  const handleUpdateStock = async (id: number, rawStock: number) => {
+    const stock = Math.max(0, Math.floor(rawStock || 0));
+    setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, stock } : p)));
     try {
       await fetch(`/api/products/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stock })
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stock }),
       });
-      fetchData();
-    } catch (error) {
+    } catch {
       alert("Error actualizando stock");
+      fetchData();
     }
   };
 
   const handleToggleVisibility = async (id: number, currentVisible: boolean) => {
     try {
       await fetch(`/api/products/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isVisible: !currentVisible })
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isVisible: !currentVisible }),
       });
       fetchData();
-    } catch (error) {
+    } catch {
       alert("Error cambiando visibilidad");
     }
   };
@@ -275,20 +352,93 @@ export default function AdminPanel() {
   const handleUpdateOrderStatus = async (id: number, status: string) => {
     try {
       await fetch(`/api/admin/orders/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status })
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
       });
-      fetchData();
-    } catch (error) {
+      setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+      if (selectedOrderNote && selectedOrderNote.id === id) {
+        setSelectedOrderNote({ ...selectedOrderNote, status });
+      }
+    } catch {
       alert("Error actualizando estado de la orden");
     }
   };
 
+  // Derived stats & filtered lists
+  const activeOrders = useMemo(() => orders.filter((o) => o.status !== "ARCHIVED"), [orders]);
+  const pendingCount = useMemo(() => orders.filter((o) => o.status === "PENDING").length, [orders]);
+  const completedCount = useMemo(
+    () => orders.filter((o) => o.status === "ACCEPTED" || o.status === "DELIVERED").length,
+    [orders]
+  );
+  const totalRevenueUsd = useMemo(
+    () =>
+      orders
+        .filter((o) => o.status !== "REJECTED" && o.status !== "ARCHIVED")
+        .reduce((acc, o) => acc + Number(o.totalUsd || 0), 0),
+    [orders]
+  );
+
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    return orders.filter((o) => {
+      const matchStatus =
+        orderFilter === "ACTIVE" ? o.status !== "ARCHIVED" : o.status === orderFilter;
+      if (!matchStatus) return false;
+      if (!q) return true;
+      const haystack = [
+        String(o.id),
+        `cortez-${o.id}`,
+        o.firstName,
+        o.lastName,
+        `${o.documentType}-${o.documentNumber}`,
+        o.paymentReference,
+        o.paymentMethod,
+        o.paymentBank,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [orders, orderFilter, orderSearch]);
+
+  const totalUnitsInStock = useMemo(
+    () => products.reduce((acc, p) => acc + Number(p.stock || 0), 0),
+    [products]
+  );
+  const outOfStockCount = useMemo(() => products.filter((p) => Number(p.stock) <= 0).length, [products]);
+  const hiddenCount = useMemo(() => products.filter((p) => !p.isVisible).length, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const q = inventorySearch.trim().toLowerCase();
+    return products.filter((p) => {
+      if (inventoryCategory !== "ALL") {
+        if (inventoryCategory === "LENTES" && p.category !== "LENTES" && p.category) return false;
+        if (inventoryCategory === "ACCESORIOS" && p.category !== "ACCESORIOS") return false;
+      }
+      if (!q) return true;
+      const haystack = [p.name, p.color, p.collection, p.category]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [products, inventoryCategory, inventorySearch]);
+
+  const getProductInfo = (item: any) => {
+    if (item.product) return item.product;
+    return products.find((p) => p.id === item.productId) || null;
+  };
+
   if (loading) {
     return (
-      <div className={styles.adminRoot} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
-        <div style={{ fontSize: '1.1rem', fontWeight: 600 }}>Cargando panel de administración...</div>
+      <div
+        className={styles.adminRoot}
+        style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}
+      >
+        <div style={{ fontSize: "1rem", fontWeight: 600 }}>Cargando panel de administración...</div>
       </div>
     );
   }
@@ -296,71 +446,61 @@ export default function AdminPanel() {
   // LOGIN SCREEN
   if (!isLoggedIn) {
     return (
-      <div className={styles.adminRoot} style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', padding: '20px' }}>
-        <div style={{
-          width: '100%',
-          maxWidth: '400px',
-          background: 'var(--admin-card-bg)',
-          borderRadius: '16px',
-          boxShadow: '0 10px 30px rgba(0,0,0,0.1)',
-          border: '1px solid var(--admin-card-border)',
-          overflow: 'hidden',
-          color: 'var(--admin-text)'
-        }}>
-          <div style={{ padding: '28px 24px 20px', borderBottom: '1px solid var(--admin-card-border)' }}>
-            <h2 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, color: 'var(--admin-text)' }}>Iniciar Sesión</h2>
-            <p style={{ margin: '8px 0 0 0', fontSize: '0.88rem', color: 'var(--admin-text-muted)' }}>
-              Ingresa tus credenciales para administrar Cortez.
+      <div
+        className={styles.adminRoot}
+        style={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: "100vh", padding: "20px" }}
+      >
+        <div
+          style={{
+            width: "100%",
+            maxWidth: "400px",
+            background: "var(--admin-card-bg)",
+            borderRadius: "16px",
+            boxShadow: "0 14px 36px rgba(0,0,0,0.12)",
+            border: "1px solid var(--admin-card-border)",
+            overflow: "hidden",
+            color: "var(--admin-text)",
+          }}
+        >
+          <div style={{ padding: "28px 24px 20px", borderBottom: "1px solid var(--admin-card-border)" }}>
+            <h2 style={{ margin: 0, fontSize: "1.35rem", fontWeight: 800, color: "var(--admin-text)" }}>
+              Cortez Admin
+            </h2>
+            <p style={{ margin: "6px 0 0 0", fontSize: "0.86rem", color: "var(--admin-text-muted)" }}>
+              Ingresa tus credenciales para administrar la tienda.
             </p>
           </div>
           <form onSubmit={handleLogin}>
-            <div style={{ padding: '24px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '8px', color: 'var(--admin-text)' }}>Usuario</label>
-                  <input 
-                    type="text" 
-                    value={loginUser}
-                    onChange={(e) => setLoginUser(e.target.value)}
-                    className={styles.adminInput}
-                    style={{ width: '100%' }}
-                    placeholder="Usuario administrador"
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '8px', color: 'var(--admin-text)' }}>Contraseña</label>
-                  <input 
-                    type="password" 
-                    value={loginPass}
-                    onChange={(e) => setLoginPass(e.target.value)}
-                    className={styles.adminInput}
-                    style={{ width: '100%' }}
-                    placeholder="Contraseña"
-                  />
-                </div>
-                {loginError && (
-                  <div style={{ color: '#ef4444', fontSize: '0.82rem', fontWeight: 600 }}>
-                    Usuario o contraseña incorrectos.
-                  </div>
-                )}
+            <div style={{ padding: "24px", display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div>
+                <label className={styles.fieldLabel}>Usuario</label>
+                <input
+                  type="text"
+                  value={loginUser}
+                  onChange={(e) => setLoginUser(e.target.value)}
+                  placeholder="Ingresa tu usuario"
+                  className={styles.adminInput}
+                  required
+                />
               </div>
-            </div>
-            <div style={{ padding: '16px 24px', background: 'var(--admin-header-bg)', borderTop: '1px solid var(--admin-card-border)', display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="submit"
-                style={{
-                  padding: '10px 20px',
-                  background: 'var(--admin-text)',
-                  color: 'var(--admin-bg)',
-                  borderRadius: '8px',
-                  border: 'none',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  fontSize: '0.9rem',
-                  letterSpacing: '0.5px'
-                }}
-              >
-                Entrar
+              <div>
+                <label className={styles.fieldLabel}>Contraseña</label>
+                <input
+                  type="password"
+                  value={loginPass}
+                  onChange={(e) => setLoginPass(e.target.value)}
+                  placeholder="••••••••"
+                  className={styles.adminInput}
+                  required
+                />
+              </div>
+              {loginError && (
+                <div style={{ color: "#ef4444", fontSize: "0.85rem", fontWeight: 600 }}>
+                  Usuario o contraseña incorrectos.
+                </div>
+              )}
+              <button type="submit" className={styles.primaryBtn} style={{ width: "100%", padding: "12px" }}>
+                Entrar al Panel
               </button>
             </div>
           </form>
@@ -369,658 +509,1305 @@ export default function AdminPanel() {
     );
   }
 
-  // MAIN ADMIN PANEL
   return (
     <div className={styles.adminRoot}>
-      <div className={styles.container}>
-        {/* Header */}
-        <div className={styles.header}>
-          <div>
-            <Link href="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'var(--admin-text-muted)', marginBottom: '12px', fontSize: '0.9rem', fontWeight: 500 }}>
-              <ArrowLeft size={18} /> Volver a la tienda
-            </Link>
-            <h1 className={styles.title}>Panel de Administración</h1>
+      <div className={styles.dashboardShell}>
+        {/* MOBILE TOP BAR */}
+        <header className={styles.mobileTopBar}>
+          <button
+            type="button"
+            className={styles.iconActionBtn}
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Abrir menú"
+          >
+            <Menu size={22} />
+          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <img src="/logo.png" alt="Cortez" className={styles.brandLogoImg} />
+            <span className={styles.brandBadge}>Admin</span>
           </div>
-          
-          <button 
-            onClick={() => setShowLogoutModal(true)} 
-            style={{
-              padding: '10px 18px',
-              background: '#fee2e2',
-              color: '#ef4444',
-              border: '1px solid #fecaca',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 600,
-              fontSize: '0.88rem'
-            }}
-            title="Cerrar Sesión"
+          <button
+            type="button"
+            className={styles.iconActionBtn}
+            onClick={() => setShowLogoutModal(true)}
+            aria-label="Cerrar sesión"
+            style={{ color: "#ef4444" }}
           >
-            <LogOut size={16} /> Cerrar Sesión
+            <LogOut size={19} />
           </button>
-        </div>
+        </header>
 
-        {/* Navigation Tabs */}
-        <div className={styles.tabsContainer}>
-          <button 
-            type="button"
-            onClick={() => setActiveTab('PEDIDOS')}
-            className={`${styles.tabButton} ${activeTab === 'PEDIDOS' ? styles.tabButtonActive : ''}`}
-          >
-            Pedidos ({orders.filter(o => o.status !== 'ARCHIVED').length})
-          </button>
-          <button 
-            type="button"
-            onClick={() => setActiveTab('INVENTARIO')}
-            className={`${styles.tabButton} ${activeTab === 'INVENTARIO' ? styles.tabButtonActive : ''}`}
-          >
-            Inventario
-          </button>
-          <button 
-            type="button"
-            onClick={() => setActiveTab('PRODUCTOS')}
-            className={`${styles.tabButton} ${activeTab === 'PRODUCTOS' ? styles.tabButtonActive : ''}`}
-          >
-            Productos ({products.length})
-          </button>
-        </div>
-
-        {/* TAB 1: INVENTARIO */}
-        {activeTab === 'INVENTARIO' && (
-          <div>
-            <h2 style={{ marginBottom: '20px', textTransform:'uppercase', fontSize: '1.4rem', fontWeight: 700, color: 'var(--admin-text)' }}>
-              Gestión de Stock
-            </h2>
-            <div style={{ overflowX: 'auto' }}>
-              <table className={styles.adminTable}>
-                <thead>
-                  <tr>
-                    <th>Lente</th>
-                    <th style={{ textAlign: 'center' }}>Stock Actual</th>
-                    <th>Visibilidad</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {products.map(p => (
-                    <tr key={p.id} style={{ opacity: p.isVisible ? 1 : 0.6 }}>
-                      <td style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                        <img 
-                          src={p.image} 
-                          alt={p.name} 
-                          style={{ width: '48px', height: '48px', objectFit: 'contain', borderRadius: '6px', background: 'var(--admin-header-bg)', border: '1px solid var(--admin-card-border)' }} 
-                        />
-                        <div>
-                          <strong style={{ fontSize: '0.98rem', color: 'var(--admin-text)' }}>{p.name}</strong> 
-                          {!p.isVisible && <span style={{ color: '#ef4444', fontSize: '0.72rem', fontWeight: 700, marginLeft: '6px' }}>(OCULTO)</span>}
-                          <br/>
-                          <span style={{ fontSize: '0.82rem', color: 'var(--admin-text-muted)' }}>{p.color} - {p.category}</span>
-                        </div>
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <input 
-                          type="number" 
-                          value={p.stock} 
-                          className={styles.adminInput} 
-                          style={{ width: '80px', padding: '6px', textAlign: 'center', fontWeight: 700 }}
-                          onChange={(e) => handleUpdateStock(p.id, Number(e.target.value))}
-                        />
-                      </td>
-                      <td>
-                        <button 
-                          onClick={() => handleToggleVisibility(p.id, p.isVisible)} 
-                          style={{
-                            color: p.isVisible ? '#10b981' : 'var(--admin-text-muted)',
-                            cursor: 'pointer',
-                            border: '1px solid var(--admin-card-border)',
-                            padding: '8px 12px',
-                            borderRadius: '6px',
-                            background: 'var(--admin-card-bg)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            fontWeight: 600,
-                            fontSize: '0.85rem'
-                          }}
-                        >
-                          {p.isVisible ? (
-                            <><Eye size={16} /> Visible</>
-                          ) : (
-                            <><EyeOff size={16} /> Oculto</>
-                          )}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+        {sidebarOpen && (
+          <div className={styles.mobileBackdrop} onClick={() => setSidebarOpen(false)} />
         )}
 
-        {/* TAB 2: PRODUCTOS */}
-        {activeTab === 'PRODUCTOS' && (
+        {/* LEFT SIDEBAR */}
+        <aside className={`${styles.sidebar} ${sidebarOpen ? styles.sidebarOpen : ""}`}>
           <div>
-            <h2 style={{ marginBottom: '20px', textTransform:'uppercase', fontSize: '1.4rem', fontWeight: 700, color: 'var(--admin-text)' }}>
-              Base de Datos de Lentes
-            </h2>
-            <div className={styles.productManagerLayout}>
-          
-              {/* Form Add / Edit */}
-              <div style={{
-                background: 'var(--admin-card-bg)',
-                padding: '24px',
-                borderRadius: '12px',
-                border: '1px solid var(--admin-card-border)',
-                height: 'fit-content'
-              }}>
-                <h3 style={{ marginBottom: '16px', textTransform:'uppercase', fontSize: '0.95rem', fontWeight: 700, color: 'var(--admin-text)' }}>
-                  {editId ? "Editar Lente" : "Añadir Lente"}
-                </h3>
-                <form onSubmit={handleAddProduct} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <input required placeholder="Nombre (ej. cortez aviator)" className={styles.adminInput} value={newProductName} onChange={e=>setNewProductName(e.target.value)} />
-                  <input placeholder="Color (Opcional, ej. Gold & Dark)" className={styles.adminInput} value={newProductColor} onChange={e=>setNewProductColor(e.target.value)} />
-                  <input placeholder="Colección (Opcional, ej. Weird & Cool)" className={styles.adminInput} value={newProductCollection} onChange={e=>setNewProductCollection(e.target.value)} />
-                  <input required type="number" placeholder="Precio (€)" className={styles.adminInput} value={newProductPrice} onChange={e=>setNewProductPrice(e.target.value)} />
-                  <input required type="number" placeholder="Stock" className={styles.adminInput} value={newProductStock} onChange={e=>setNewProductStock(e.target.value)} />
-                  
-                  {/* Category dropdown */}
-                  <div style={{ position: 'relative' }}>
-                    <button
-                      type="button"
-                      onClick={() => setCategoryOpen(!categoryOpen)}
-                      className={styles.adminInput}
-                      style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                        width: '100%', cursor: 'pointer', textAlign: 'left',
-                        fontWeight: 500
-                      }}
-                    >
-                      <span>{newProductCategory ? newProductCategory : "Seleccionar categoría..."}</span>
-                      <ChevronsUpDown size={16} opacity={0.6} />
-                    </button>
-                    {categoryOpen && (
-                      <div style={{
-                        position: 'absolute', top: '100%', left: 0, width: '100%', marginTop: '4px',
-                        background: 'var(--admin-card-bg)',
-                        border: '1px solid var(--admin-card-border)',
-                        borderRadius: '8px',
-                        boxShadow: '0 10px 25px rgba(0,0,0,0.25)',
-                        zIndex: 50, overflow: 'hidden'
-                      }}>
-                        <div style={{ display: 'flex', alignItems: 'center', padding: '8px 12px', borderBottom: '1px solid var(--admin-card-border)' }}>
-                          <Search size={16} opacity={0.5} style={{ marginRight: '8px' }} />
-                          <input 
-                            placeholder="Buscar categoría..." 
-                            value={categorySearch}
-                            onChange={(e) => setCategorySearch(e.target.value)}
-                            style={{
-                              border: 'none',
-                              outline: 'none',
-                              width: '100%',
-                              fontSize: '0.875rem',
-                              background: 'transparent',
-                              color: 'var(--admin-input-text)'
-                            }}
-                          />
-                        </div>
-                        <div style={{ padding: '4px', maxHeight: '150px', overflowY: 'auto' }}>
-                          {CATEGORIES.filter(c => c.toLowerCase().includes(categorySearch.toLowerCase())).map(cat => (
-                            <div 
-                              key={cat}
-                              onClick={() => { setNewProductCategory(cat); setCategoryOpen(false); setCategorySearch(""); }}
-                              style={{
-                                display: 'flex', alignItems: 'center', padding: '8px 10px',
-                                borderRadius: '6px', cursor: 'pointer', fontSize: '0.85rem',
-                                color: 'var(--admin-text)',
-                                background: newProductCategory === cat ? 'var(--admin-header-bg)' : 'transparent'
-                              }}
-                            >
-                              <Check size={16} style={{ marginRight: '8px', opacity: newProductCategory === cat ? 1 : 0 }} />
-                              {cat}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+            <div className={styles.sidebarBrand}>
+              <div className={styles.brandRow} style={{ justifyContent: "space-between" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <img src="/logo.png" alt="Cortez" className={styles.brandLogoImg} />
+                  <span className={styles.brandBadge}>Admin</span>
+                </div>
+                {sidebarOpen && (
+                  <button
+                    type="button"
+                    className={styles.iconActionBtn}
+                    onClick={() => setSidebarOpen(false)}
+                    aria-label="Cerrar menú"
+                  >
+                    <X size={18} />
+                  </button>
+                )}
+              </div>
+              <span className={styles.brandSub}>Gestión de pedidos e inventario</span>
+            </div>
+
+            <nav className={styles.sidebarNav}>
+              <div className={styles.navSectionLabel}>Panel Principal</div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("ORDENES");
+                  setSidebarOpen(false);
+                }}
+                className={`${styles.navItem} ${activeTab === "ORDENES" ? styles.navItemActive : ""}`}
+              >
+                <span className={styles.navItemLeft}>
+                  <ShoppingBag size={18} />
+                  Órdenes
+                </span>
+                <span className={styles.navBadge}>{activeOrders.length}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("INVENTARIO");
+                  setSidebarOpen(false);
+                }}
+                className={`${styles.navItem} ${activeTab === "INVENTARIO" ? styles.navItemActive : ""}`}
+              >
+                <span className={styles.navItemLeft}>
+                  <Package size={18} />
+                  Inventario
+                </span>
+                <span className={styles.navBadge}>{products.length}</span>
+              </button>
+            </nav>
+          </div>
+
+          <div className={styles.sidebarFooter}>
+            <Link href="/" className={styles.sidebarFooterLink}>
+              <ArrowLeft size={16} />
+              Volver a la tienda
+            </Link>
+            <button
+              type="button"
+              onClick={() => setShowLogoutModal(true)}
+              className={styles.logoutBtn}
+            >
+              <LogOut size={16} />
+              Cerrar Sesión
+            </button>
+          </div>
+        </aside>
+
+        {/* MAIN CONTENT AREA */}
+        <main className={styles.mainArea}>
+          {/* ================= TAB 1: ÓRDENES ================= */}
+          {activeTab === "ORDENES" && (
+            <div>
+              <div className={styles.pageHeader}>
+                <div>
+                  <h1 className={styles.pageTitle}>Órdenes</h1>
+                  <p className={styles.pageSubtitle}>
+                    Revisa pagos, comprobantes y genera notas de entrega listas para PDF.
+                  </p>
+                </div>
+                <button type="button" onClick={fetchData} className={styles.secondaryBtn}>
+                  <RefreshCcw size={15} />
+                  Actualizar
+                </button>
+              </div>
+
+              {/* KPI Stats */}
+              <div className={styles.statsGrid}>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Órdenes activas</span>
+                    <ShoppingBag size={15} />
                   </div>
+                  <div className={styles.statValue}>{activeOrders.length}</div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Pendientes</span>
+                    <Clock size={15} />
+                  </div>
+                  <div className={styles.statValue} style={{ color: "#d97706" }}>
+                    {pendingCount}
+                  </div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Aprobadas / Entreg.</span>
+                    <CheckCircle2 size={15} />
+                  </div>
+                  <div className={styles.statValue} style={{ color: "#10b981" }}>
+                    {completedCount}
+                  </div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Total en ventas</span>
+                    <DollarSign size={15} />
+                  </div>
+                  <div className={styles.statValue}>€{totalRevenueUsd.toFixed(2)}</div>
+                </div>
+              </div>
 
-                  <textarea placeholder="Descripción (Opcional)" className={styles.adminInput} style={{ minHeight: '80px', resize: 'vertical' }} value={newProductDesc} onChange={e=>setNewProductDesc(e.target.value)} />
-                  
-                  {/* Images upload section */}
-                  <div className={styles.photoUploadSection}>
-                    <div className={styles.photoSectionHeader}>
-                      <div className={styles.photoSectionTitle}>
-                        <ImageIcon size={16} />
-                        Fotografías del Producto
-                      </div>
-                    </div>
+              {/* Filters & Search */}
+              <div className={styles.toolbar}>
+                <div className={styles.filterPills}>
+                  {[
+                    { id: "ACTIVE", label: "Activas" },
+                    { id: "PENDING", label: "Pendientes" },
+                    { id: "ACCEPTED", label: "Aceptadas" },
+                    { id: "SHIPPING", label: "En envío" },
+                    { id: "DELIVERED", label: "Entregadas" },
+                    { id: "ARCHIVED", label: "Archivadas" },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setOrderFilter(f.id as any)}
+                      className={`${styles.filterPill} ${
+                        orderFilter === f.id ? styles.filterPillActive : ""
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <div className={styles.searchBox}>
+                  <Search size={15} className={styles.searchIcon} />
+                  <input
+                    type="text"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder="Buscar por #orden, cliente o ref..."
+                    className={styles.searchInput}
+                  />
+                </div>
+              </div>
 
-                    {/* Foto Principal */}
-                    <div className={styles.photoUploadBox}>
-                      <div className={styles.photoUploadLabel}>
-                        <span>Foto Principal</span>
-                        {!editId && <span className={styles.photoBadgeRequired}>Obligatoria</span>}
-                        {editId && <span className={styles.photoBadgeOptional}>Requerida</span>}
-                      </div>
-
-                      {(mainImagePreview || existingMainImage) ? (
-                        <div className={styles.mainPreviewCard}>
-                          <div className={styles.mainPreviewImgWrapper}>
-                            <img
-                              src={mainImagePreview || existingMainImage}
-                              alt="Foto Principal"
-                              className={styles.mainPreviewImg}
-                            />
-                          </div>
-                          <div className={styles.mainPreviewInfo}>
-                            <span className={styles.mainPreviewBadge}>
-                              <Check size={14} /> {mainImagePreview ? "Foto nueva seleccionada" : "Foto guardada"}
-                            </span>
-                            <div className={styles.mainPreviewActions}>
-                              <label htmlFor="main-image-upload" className={styles.photoActionBtn}>
-                                <RefreshCcw size={13} />
-                                Cambiar
-                              </label>
-                              {mainImagePreview && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setMainImageFile(null);
-                                    setMainImagePreview("");
-                                  }}
-                                  className={`${styles.photoActionBtn} ${styles.photoActionBtnDanger}`}
-                                >
-                                  <X size={13} />
-                                  Deshacer
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          <input
-                            id="main-image-upload"
-                            type="file"
-                            accept="image/*"
-                            style={{ display: 'none' }}
-                            onChange={e => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                setMainImageFile(file);
-                                setMainImagePreview(URL.createObjectURL(file));
-                              }
-                            }}
-                          />
+              {/* Orders Grid */}
+              {filteredOrders.length === 0 ? (
+                <div className={styles.emptyState}>
+                  <ShoppingBag size={40} opacity={0.35} />
+                  <div style={{ fontWeight: 700, fontSize: "1rem", color: "var(--admin-text)" }}>
+                    No hay órdenes en esta vista
+                  </div>
+                  <div style={{ fontSize: "0.86rem" }}>
+                    Cuando un cliente complete un pedido, aparecerá aquí con su pago y comprobante.
+                  </div>
+                </div>
+              ) : (
+                <div className={styles.ordersGrid}>
+                  {filteredOrders.map((order) => (
+                    <article
+                      key={order.id}
+                      className={styles.orderCard}
+                      style={{ opacity: order.status === "ARCHIVED" ? 0.72 : 1 }}
+                    >
+                      <div className={styles.orderHeader}>
+                        <div className={styles.orderIdGroup}>
+                          <span className={styles.orderId}>#CORTEZ-{order.id}</span>
+                          <span className={styles.orderDate}>{formatDate(order.createdAt)}</span>
                         </div>
-                      ) : (
-                        <div>
-                          <label htmlFor="main-image-upload" className={styles.dropzoneCard}>
-                            <div className={styles.dropzoneIconWrapper}>
-                              <UploadCloud size={22} />
-                            </div>
-                            <span className={styles.dropzonePrompt}>Subir Foto Principal</span>
-                            <span className={styles.dropzoneHint}>Haz clic aquí para seleccionar imagen</span>
-                          </label>
-                          <input
-                            id="main-image-upload"
-                            required={!editId}
-                            type="file"
-                            accept="image/*"
-                            style={{ display: 'none' }}
-                            onChange={e => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                setMainImageFile(file);
-                                setMainImagePreview(URL.createObjectURL(file));
-                              }
-                            }}
-                          />
+                        <select
+                          value={order.status}
+                          onChange={(e) => handleUpdateOrderStatus(order.id, e.target.value)}
+                          className={styles.orderStatusSelect}
+                          style={{
+                            background:
+                              order.status === "PENDING"
+                                ? "rgba(245, 158, 11, 0.16)"
+                                : order.status === "ACCEPTED"
+                                ? "rgba(14, 165, 233, 0.16)"
+                                : order.status === "SHIPPING"
+                                ? "rgba(99, 102, 241, 0.16)"
+                                : order.status === "DELIVERED"
+                                ? "rgba(16, 185, 129, 0.16)"
+                                : order.status === "ARCHIVED"
+                                ? "var(--admin-header-bg)"
+                                : "rgba(239, 68, 68, 0.16)",
+                            color:
+                              order.status === "PENDING"
+                                ? "#d97706"
+                                : order.status === "ACCEPTED"
+                                ? "#0284c7"
+                                : order.status === "SHIPPING"
+                                ? "#6366f1"
+                                : order.status === "DELIVERED"
+                                ? "#10b981"
+                                : order.status === "ARCHIVED"
+                                ? "var(--admin-text-muted)"
+                                : "#ef4444",
+                          }}
+                        >
+                          <option value="PENDING">Pendiente</option>
+                          <option value="ACCEPTED">Aceptado</option>
+                          <option value="SHIPPING">Envío en proceso</option>
+                          <option value="DELIVERED">Entregado</option>
+                          <option value="REJECTED">Rechazado</option>
+                          <option value="ARCHIVED">Archivado</option>
+                        </select>
+                      </div>
+
+                      <div className={styles.orderTwoCol}>
+                        <div className={styles.orderBlock}>
+                          <span className={styles.sectionTitle}>Cliente</span>
+                          <span className={styles.clientName}>
+                            {order.firstName} {order.lastName}
+                          </span>
+                          <span className={styles.clientSub}>
+                            {order.documentType}-{order.documentNumber}
+                          </span>
+                        </div>
+                        <div className={styles.orderBlock}>
+                          <span className={styles.sectionTitle}>Envío / Entrega</span>
+                          <span className={styles.clientName} style={{ fontSize: "0.86rem" }}>
+                            {SHIPPING_LABELS[order.shippingMethod] || order.shippingMethod}
+                          </span>
+                          {(order.shippingZone || order.shippingAgency) && (
+                            <span className={styles.clientSub}>
+                              {order.shippingZone ? `Zona: ${order.shippingZone}` : ""}
+                              {order.shippingAgency ? `Agencia: ${order.shippingAgency}` : ""}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Ordered Items */}
+                      {Array.isArray(order.items) && order.items.length > 0 && (
+                        <div className={styles.orderItemsList}>
+                          {order.items.map((item: any) => {
+                            const prod = getProductInfo(item);
+                            return (
+                              <div key={item.id} className={styles.orderItemRow}>
+                                <div className={styles.orderItemLeft}>
+                                  {prod?.image && (
+                                    <img
+                                      src={prod.image}
+                                      alt={prod.name || "Producto"}
+                                      className={styles.orderItemThumb}
+                                    />
+                                  )}
+                                  <div style={{ minWidth: 0 }}>
+                                    <div className={styles.orderItemName}>
+                                      {prod?.name || `Producto #${item.productId}`}
+                                    </div>
+                                    <div className={styles.orderItemMeta}>
+                                      {prod?.color ? `${prod.color} · ` : ""}Cant: {item.quantity}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div style={{ fontWeight: 700, whiteSpace: "nowrap" }}>
+                                  €{(Number(item.price || 0) * Number(item.quantity || 1)).toFixed(2)}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
-                    </div>
 
-                    {/* Galería Secundaria */}
-                    <div className={styles.photoUploadBox}>
-                      <div className={styles.photoUploadLabel}>
-                        <span>Galería Secundaria</span>
-                        <span className={styles.photoBadgeOptional}>
-                          {existingExtraImages.length + extraPreviews.length} foto(s)
-                        </span>
+                      {/* Payment + Screenshot */}
+                      <div className={styles.paymentBox}>
+                        <div className={styles.paymentDetails}>
+                          <div className={styles.sectionTitle} style={{ marginBottom: "6px" }}>
+                            Reporte de Pago
+                          </div>
+                          <div className={styles.paymentRow}>
+                            <span className={styles.paymentKey}>Método:</span>
+                            <span className={styles.paymentVal}>
+                              {PAYMENT_LABELS[order.paymentMethod] || order.paymentMethod}
+                            </span>
+                          </div>
+                          {order.paymentBank && (
+                            <div className={styles.paymentRow}>
+                              <span className={styles.paymentKey}>Banco:</span>
+                              <span className={styles.paymentVal}>{order.paymentBank}</span>
+                            </div>
+                          )}
+                          {order.paymentPhone && (
+                            <div className={styles.paymentRow}>
+                              <span className={styles.paymentKey}>Teléfono:</span>
+                              <span className={styles.paymentVal}>{order.paymentPhone}</span>
+                            </div>
+                          )}
+                          <div className={styles.paymentRow}>
+                            <span className={styles.paymentKey}>Ref / Hash:</span>
+                            <span className={styles.paymentVal}>{order.paymentReference || "—"}</span>
+                          </div>
+                        </div>
+
+                        {order.paymentScreenshot && (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImage(order.paymentScreenshot)}
+                            className={styles.screenshotThumbBtn}
+                            title="Ver comprobante en grande"
+                          >
+                            <img
+                              src={order.paymentScreenshot}
+                              alt="Comprobante"
+                              className={styles.screenshotThumbImg}
+                            />
+                            <span className={styles.screenshotThumbLabel}>Ver capture</span>
+                          </button>
+                        )}
                       </div>
 
-                      <div className={styles.galleryGrid}>
-                        {/* Fotos existentes guardadas */}
-                        {existingExtraImages.map((url, i) => (
-                          <div key={`existing-${i}`} className={styles.galleryItem} title="Foto guardada en galería">
-                            <img src={url} alt={`Galería guardada ${i + 1}`} />
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveExistingExtra(i)}
-                              className={styles.galleryRemoveBtn}
-                              title="Eliminar esta foto"
-                              aria-label="Eliminar foto"
-                            >
-                              <X size={12} />
-                            </button>
-                          </div>
-                        ))}
-
-                        {/* Fotos nuevas seleccionadas */}
-                        {extraPreviews.map((url, i) => (
-                          <div key={`new-${i}`} className={styles.galleryItem} title="Foto nueva por subir">
-                            <img src={url} alt={`Galería nueva ${i + 1}`} />
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveNewExtra(i)}
-                              className={styles.galleryRemoveBtn}
-                              title="Quitar esta foto"
-                              aria-label="Quitar foto"
-                            >
-                              <X size={12} />
-                            </button>
-                          </div>
-                        ))}
-
-                        {/* Botón para añadir fotos */}
-                        <label htmlFor="gallery-images-upload" className={styles.galleryAddBtn} title="Añadir más fotos a la galería">
-                          <ImagePlus size={20} />
-                          <span style={{ fontSize: '0.68rem', fontWeight: 600 }}>Añadir</span>
-                        </label>
+                      <div className={styles.orderFooter}>
+                        <div className={styles.orderTotalGroup}>
+                          <span className={styles.orderTotalUsd}>{formatEur(order.totalUsd)}</span>
+                          <span className={styles.orderTotalBs}>{formatBs(order.totalBs)}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrderNote(order)}
+                          className={styles.noteBtn}
+                        >
+                          <FileText size={15} />
+                          Nota de Entrega
+                        </button>
                       </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-                      <input
-                        id="gallery-images-upload"
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        style={{ display: 'none' }}
-                        onChange={handleExtraFilesChange}
-                      />
-                    </div>
+          {/* ================= TAB 2: INVENTARIO ================= */}
+          {activeTab === "INVENTARIO" && (
+            <div>
+              <div className={styles.pageHeader}>
+                <div>
+                  <h1 className={styles.pageTitle}>Inventario</h1>
+                  <p className={styles.pageSubtitle}>
+                    Gestiona productos, precios, visibilidad y cantidades disponibles en tiempo real.
+                  </p>
+                </div>
+                <button type="button" onClick={handleOpenNewProduct} className={styles.primaryBtn}>
+                  <Plus size={16} />
+                  Nuevo Producto
+                </button>
+              </div>
+
+              {/* Inventory KPIs */}
+              <div className={styles.statsGrid}>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Total Productos</span>
+                    <Package size={15} />
                   </div>
+                  <div className={styles.statValue}>{products.length}</div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Unidades en stock</span>
+                    <CheckCircle2 size={15} />
+                  </div>
+                  <div className={styles.statValue}>{totalUnitsInStock}</div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Agotados (0)</span>
+                    <AlertTriangle size={15} />
+                  </div>
+                  <div className={styles.statValue} style={{ color: outOfStockCount > 0 ? "#ef4444" : undefined }}>
+                    {outOfStockCount}
+                  </div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Ocultos</span>
+                    <EyeOff size={15} />
+                  </div>
+                  <div className={styles.statValue}>{hiddenCount}</div>
+                </div>
+              </div>
 
-                  <button 
-                    type="submit" 
-                    style={{
-                      marginTop: '10px',
-                      padding: '12px',
-                      background: 'var(--admin-text)',
-                      color: 'var(--admin-bg)',
-                      border: 'none',
-                      borderRadius: '8px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '8px',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.5px'
-                    }} 
-                    disabled={uploadingFiles}
-                  >
-                    {uploadingFiles ? "GUARDANDO..." : <><Save size={18}/> {editId ? "Guardar Cambios" : "Agregar Lente"}</>}
-                  </button>
-                  {editId && (
-                    <button 
-                      type="button" 
-                      onClick={handleCancelEdit}
-                      style={{
-                        padding: '10px',
-                        background: 'transparent',
-                        color: 'var(--admin-text)',
-                        border: '1px solid var(--admin-card-border)',
-                        borderRadius: '8px',
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
+              {/* Toolbar */}
+              <div className={styles.toolbar}>
+                <div className={styles.filterPills}>
+                  {[
+                    { id: "ALL", label: "Todos" },
+                    { id: "LENTES", label: "Lentes" },
+                    { id: "ACCESORIOS", label: "Accesorios" },
+                  ].map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setInventoryCategory(c.id as any)}
+                      className={`${styles.filterPill} ${
+                        inventoryCategory === c.id ? styles.filterPillActive : ""
+                      }`}
                     >
-                      Cancelar Edición
+                      {c.label}
                     </button>
-                  )}
-                </form>
+                  ))}
+                </div>
+                <div className={styles.searchBox}>
+                  <Search size={15} className={styles.searchIcon} />
+                  <input
+                    type="text"
+                    value={inventorySearch}
+                    onChange={(e) => setInventorySearch(e.target.value)}
+                    placeholder="Buscar producto, color o colección..."
+                    className={styles.searchInput}
+                  />
+                </div>
               </div>
 
               {/* Products Table */}
-              <div style={{ overflowX: 'auto' }}>
-                <table className={styles.adminTable}>
-                  <thead>
-                    <tr>
-                      <th>Producto</th>
-                      <th>Precio</th>
-                      <th>Stock</th>
-                      <th>Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {products.map(p => (
-                      <tr key={p.id} style={{ opacity: p.isVisible ? 1 : 0.6 }}>
-                        <td style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                          <img src={p.image} alt={p.name} style={{ width: '40px', height: '40px', objectFit: 'contain', borderRadius: '4px', background: 'var(--admin-header-bg)', border: '1px solid var(--admin-card-border)' }} />
-                          <div>
-                            <strong style={{ fontSize: '0.95rem', color: 'var(--admin-text)' }}>{p.name}</strong> 
-                            {!p.isVisible && <span style={{ color: '#ef4444', fontSize: '0.72rem', fontWeight: 700, marginLeft: '6px' }}>(OCULTO)</span>}
-                            <br/>
-                            <span style={{ fontSize: '0.8rem', color: 'var(--admin-text-muted)' }}>{p.color} - {p.category}</span>
-                          </div>
-                        </td>
-                        <td style={{ fontWeight: 600 }}>{p.price} €</td>
-                        <td>
-                          <input 
-                            type="number" 
-                            value={p.stock} 
-                            className={styles.adminInput} 
-                            style={{ width: '70px', padding: '6px', textAlign: 'center', fontWeight: 700 }}
-                            onChange={(e) => handleUpdateStock(p.id, Number(e.target.value))}
-                          />
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                            <button 
-                              onClick={() => handleEdit(p)} 
-                              style={{ color: 'var(--admin-text)', background: 'transparent', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '4px' }} 
-                              title="Editar Lente"
-                            >
-                              <Edit3 size={18} />
-                            </button>
-                            <button 
-                              onClick={() => handleToggleVisibility(p.id, p.isVisible)} 
-                              style={{ color: p.isVisible ? '#10b981' : 'var(--admin-text-muted)', background: 'transparent', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '4px' }} 
-                              title={p.isVisible ? "Ocultar Lente" : "Mostrar Lente"}
-                            >
-                              {p.isVisible ? <Eye size={18} /> : <EyeOff size={18} />}
-                            </button>
-                            <button 
-                              onClick={() => handleDeleteProduct(p.id)} 
-                              style={{ color: '#ef4444', background: 'transparent', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '4px' }} 
-                              title="Eliminar Lente"
-                            >
-                              <Trash2 size={18}/>
-                            </button>
-                          </div>
-                        </td>
+              {filteredProducts.length === 0 ? (
+                <div className={styles.emptyState}>
+                  <Package size={40} opacity={0.35} />
+                  <div style={{ fontWeight: 700, fontSize: "1rem", color: "var(--admin-text)" }}>
+                    No hay productos en el inventario
+                  </div>
+                  <button type="button" onClick={handleOpenNewProduct} className={styles.primaryBtn}>
+                    <Plus size={16} /> Agregar primer producto
+                  </button>
+                </div>
+              ) : (
+                <div className={styles.tableWrapper}>
+                  <table className={styles.adminTable}>
+                    <thead>
+                      <tr>
+                        <th>Producto</th>
+                        <th>Categoría</th>
+                        <th>Precio</th>
+                        <th style={{ textAlign: "center" }}>Cantidad disponible</th>
+                        <th>Estado</th>
+                        <th style={{ textAlign: "right" }}>Acciones</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {filteredProducts.map((p) => {
+                        const qty = Number(p.stock || 0);
+                        return (
+                          <tr key={p.id} style={{ opacity: p.isVisible ? 1 : 0.6 }}>
+                            <td>
+                              <div className={styles.productCell}>
+                                <img src={p.image} alt={p.name} className={styles.productThumb} />
+                                <div>
+                                  <div style={{ fontWeight: 700, fontSize: "0.94rem" }}>
+                                    {p.name}
+                                    {!p.isVisible && (
+                                      <span
+                                        style={{
+                                          color: "#ef4444",
+                                          fontSize: "0.68rem",
+                                          fontWeight: 700,
+                                          marginLeft: "6px",
+                                        }}
+                                      >
+                                        OCULTO
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div style={{ fontSize: "0.78rem", color: "var(--admin-text-muted)" }}>
+                                    {[p.color, p.collection].filter(Boolean).join(" · ") || "Sin variante"}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td style={{ fontSize: "0.82rem", fontWeight: 600, color: "var(--admin-text-muted)" }}>
+                              {p.category || "LENTES"}
+                            </td>
+                            <td style={{ fontWeight: 700 }}>{Number(p.price || 0).toFixed(2)} €</td>
+                            <td style={{ textAlign: "center" }}>
+                              <div className={styles.stockStepper}>
+                                <button
+                                  type="button"
+                                  className={styles.stepperBtn}
+                                  disabled={qty <= 0}
+                                  onClick={() => handleUpdateStock(p.id, qty - 1)}
+                                  aria-label="Restar unidad"
+                                >
+                                  <Minus size={14} />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={qty}
+                                  onChange={(e) => handleUpdateStock(p.id, Number(e.target.value))}
+                                  className={styles.stepperInput}
+                                />
+                                <button
+                                  type="button"
+                                  className={styles.stepperBtn}
+                                  onClick={() => handleUpdateStock(p.id, qty + 1)}
+                                  aria-label="Sumar unidad"
+                                >
+                                  <Plus size={14} />
+                                </button>
+                              </div>
+                            </td>
+                            <td>
+                              {qty <= 0 ? (
+                                <span className={`${styles.statusBadge} ${styles.badgeOutStock}`}>
+                                  Agotado
+                                </span>
+                              ) : qty <= 3 ? (
+                                <span className={`${styles.statusBadge} ${styles.badgeLowStock}`}>
+                                  Stock bajo
+                                </span>
+                              ) : (
+                                <span className={`${styles.statusBadge} ${styles.badgeInStock}`}>
+                                  Disponible
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              <div style={{ display: "flex", gap: "4px", justifyContent: "flex-end" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEdit(p)}
+                                  className={styles.iconActionBtn}
+                                  title="Editar producto"
+                                >
+                                  <Edit3 size={17} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleVisibility(p.id, p.isVisible)}
+                                  className={styles.iconActionBtn}
+                                  style={{ color: p.isVisible ? "#10b981" : "var(--admin-text-muted)" }}
+                                  title={p.isVisible ? "Ocultar en tienda" : "Mostrar en tienda"}
+                                >
+                                  {p.isVisible ? <Eye size={17} /> : <EyeOff size={17} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setProductToDelete(p.id)}
+                                  className={styles.iconActionBtn}
+                                  style={{ color: "#ef4444" }}
+                                  title="Eliminar producto"
+                                >
+                                  <Trash2 size={17} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
+        </main>
+      </div>
 
-        {/* TAB 3: PEDIDOS */}
-        {activeTab === 'PEDIDOS' && (
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h2 style={{ textTransform:'uppercase', fontSize: '1.4rem', fontWeight: 700, margin: 0, color: 'var(--admin-text)' }}>
-                Historial de Pedidos
-              </h2>
-              <button 
+      {/* ================= NOTA DE ENTREGA MODAL (PRINTABLE PDF) ================= */}
+      {selectedOrderNote && (
+        <div className={styles.noteModalOverlay}>
+          <div className={styles.noteModalToolbar}>
+            <span style={{ color: "#ffffff", fontWeight: 700, fontSize: "0.95rem" }}>
+              Vista previa — Nota de Entrega #CORTEZ-{selectedOrderNote.id}
+            </span>
+            <div style={{ display: "flex", gap: "10px" }}>
+              <button
                 type="button"
-                onClick={() => setShowArchived(!showArchived)}
-                style={{
-                  padding: '8px 16px',
-                  background: showArchived ? 'var(--admin-text)' : 'var(--admin-card-bg)',
-                  color: showArchived ? 'var(--admin-bg)' : 'var(--admin-text)',
-                  border: '1px solid var(--admin-card-border)',
-                  borderRadius: '8px',
-                  fontWeight: 600,
-                  fontSize: '0.85rem',
-                  cursor: 'pointer'
-                }}
+                onClick={() => window.print()}
+                className={styles.primaryBtn}
+                style={{ background: "#d97706", color: "#ffffff" }}
               >
-                {showArchived ? "Ocultar Archivados" : "Ver Archivados"}
+                <Printer size={16} />
+                Imprimir / Guardar PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedOrderNote(null)}
+                className={styles.secondaryBtn}
+                style={{ background: "#1f2937", color: "#ffffff", borderColor: "#374151" }}
+              >
+                <X size={16} />
+                Cerrar
               </button>
             </div>
-            
-            {orders.filter(o => showArchived ? o.status === 'ARCHIVED' : o.status !== 'ARCHIVED').length === 0 ? (
-              <div style={{ padding: '60px 20px', textAlign: 'center', background: 'var(--admin-card-bg)', borderRadius: '12px', border: '1px solid var(--admin-card-border)', color: 'var(--admin-text-muted)' }}>
-                No hay pedidos {showArchived ? "archivados" : "activos"}.
+          </div>
+
+          <div className={styles.noteSheet}>
+            {/* Dark Header */}
+            <div className={styles.noteHeader}>
+              <div className={styles.noteHeaderLeft}>
+                <div className={styles.noteLogoBox}>
+                  <img src="/logo.png" alt="Cortez" className={styles.noteLogoImg} />
+                </div>
+                <div>
+                  <h2 className={styles.noteBrandTitle}>CORTEZ</h2>
+                  <div className={styles.noteBrandSub}>EYEWEAR &amp; ACCESSORIES</div>
+                </div>
               </div>
-            ) : (
-              <div className={styles.ordersGrid}>
-                {orders.filter(o => showArchived ? o.status === 'ARCHIVED' : o.status !== 'ARCHIVED').map(order => (
-                  <div key={order.id} className={styles.orderCard} style={{ opacity: order.status === 'ARCHIVED' ? 0.6 : 1 }}>
-                    <div className={styles.orderHeader}>
-                      <span className={styles.orderId}>Orden #{order.id}</span>
-                      <select 
-                        value={order.status} 
-                        onChange={(e) => handleUpdateOrderStatus(order.id, e.target.value)}
-                        className={styles.orderStatusSelect}
-                        style={{
-                          background: order.status === 'PENDING' ? '#fef3c7' : order.status === 'ACCEPTED' ? '#e0f2fe' : order.status === 'SHIPPING' ? '#e0e7ff' : order.status === 'DELIVERED' ? '#dcfce3' : order.status === 'ARCHIVED' ? 'var(--admin-header-bg)' : '#fee2e2',
-                          color: order.status === 'PENDING' ? '#b45309' : order.status === 'ACCEPTED' ? '#0369a1' : order.status === 'SHIPPING' ? '#4338ca' : order.status === 'DELIVERED' ? '#15803d' : order.status === 'ARCHIVED' ? 'var(--admin-text-muted)' : '#b91c1c',
-                        }}
-                      >
-                        <option value="PENDING">Pendiente</option>
-                        <option value="ACCEPTED">Aceptado</option>
-                        <option value="SHIPPING">Envío en proceso</option>
-                        <option value="DELIVERED">Recibido por el cliente</option>
-                        <option value="REJECTED">Rechazado</option>
-                        <option value="ARCHIVED">Archivado</option>
-                      </select>
-                    </div>
-                  
-                    <div className={styles.orderSection}>
-                      <div className={styles.sectionTitle}>Cliente</div>
-                      <div className={styles.clientInfo}>
-                        {order.firstName} {order.lastName} <br/>
-                        <span style={{ color: 'var(--admin-text-muted)', fontSize: '0.88rem', fontWeight: 400 }}>
-                          {order.documentType}-{order.documentNumber}
-                        </span>
-                      </div>
-                    </div>
+              <div className={styles.noteHeaderRight}>
+                <div className={styles.noteOrderCode}>#CORTEZ-{selectedOrderNote.id}</div>
+                <div className={styles.noteDateText}>
+                  Fecha: {formatDate(selectedOrderNote.createdAt)}
+                </div>
+                <div className={styles.noteStatusText}>
+                  Estado: {STATUS_LABELS[selectedOrderNote.status] || selectedOrderNote.status}
+                </div>
+              </div>
+            </div>
 
-                    <div className={styles.orderSection}>
-                      <div className={styles.sectionTitle}>Entrega</div>
-                      <div style={{ fontSize: '0.9rem', color: 'var(--admin-text)' }}>
-                        <strong>{order.shippingMethod}</strong>
-                        {order.shippingZone && ` - Zona: ${order.shippingZone}`}
-                        {order.shippingAgency && ` - Agencia: ${order.shippingAgency}`}
-                      </div>
-                    </div>
+            <div className={styles.noteAccentBar} />
 
-                    <div className={styles.orderSection}>
-                      <div className={styles.sectionTitle}>Pago</div>
-                      <div className={styles.paymentInfo}>
-                        <div><strong>Monto:</strong> {order.totalUsd} € / {order.totalBs} Bs</div>
-                        <div><strong>Método:</strong> {order.paymentMethod}</div>
-                        {order.paymentMethod === 'PAGO_MOVIL' && (
-                          <>
-                            <div><strong>Banco:</strong> {order.paymentBank}</div>
-                            <div><strong>Teléfono:</strong> {order.paymentPhone}</div>
-                          </>
-                        )}
-                        <div><strong>Ref:</strong> {order.paymentReference}</div>
-                        {order.paymentScreenshot && (
-                          <a href={order.paymentScreenshot} target="_blank" rel="noreferrer" className={styles.screenshotLink}>
-                            <ExternalLink size={15} /> Ver Comprobante
-                          </a>
-                        )}
+            {/* Paper Body */}
+            <div className={styles.noteBody}>
+              {/* 1. DATOS DEL CLIENTE */}
+              <section>
+                <div className={styles.noteSectionHeader}>
+                  <div className={styles.noteSectionBar} />
+                  <h3 className={styles.noteSectionTitle}>1. Datos del Cliente</h3>
+                </div>
+                <div className={styles.noteGridTable}>
+                  <div className={styles.noteGridKey}>Nombre y Apellido:</div>
+                  <div className={styles.noteGridVal}>
+                    {selectedOrderNote.firstName} {selectedOrderNote.lastName}
+                  </div>
+                  <div className={styles.noteGridKey}>Cédula / ID:</div>
+                  <div className={styles.noteGridVal}>
+                    {selectedOrderNote.documentType}-{selectedOrderNote.documentNumber}
+                  </div>
+                  {selectedOrderNote.paymentPhone && (
+                    <>
+                      <div className={styles.noteGridKey}>Teléfono / WhatsApp:</div>
+                      <div className={styles.noteGridVal}>{selectedOrderNote.paymentPhone}</div>
+                    </>
+                  )}
+                </div>
+              </section>
+
+              {/* 2. DIRECCIÓN Y DATOS DEL ENVÍO */}
+              <section>
+                <div className={styles.noteSectionHeader}>
+                  <div className={styles.noteSectionBar} />
+                  <h3 className={styles.noteSectionTitle}>2. Dirección y Datos del Envío</h3>
+                </div>
+                <div className={styles.noteGridTable}>
+                  <div className={styles.noteGridKey}>Modalidad:</div>
+                  <div className={styles.noteGridVal}>
+                    {SHIPPING_LABELS[selectedOrderNote.shippingMethod] ||
+                      selectedOrderNote.shippingMethod}
+                  </div>
+                  {selectedOrderNote.shippingZone && (
+                    <>
+                      <div className={styles.noteGridKey}>Zona de Delivery:</div>
+                      <div className={styles.noteGridVal}>{selectedOrderNote.shippingZone}</div>
+                    </>
+                  )}
+                  {selectedOrderNote.shippingAgency && (
+                    <>
+                      <div className={styles.noteGridKey}>Agencia de Envío:</div>
+                      <div className={styles.noteGridVal}>{selectedOrderNote.shippingAgency}</div>
+                    </>
+                  )}
+                </div>
+              </section>
+
+              {/* 3. REPORTE DE PAGO */}
+              <section>
+                <div className={styles.noteSectionHeader}>
+                  <div className={styles.noteSectionBar} />
+                  <h3 className={styles.noteSectionTitle}>3. Reporte de Pago</h3>
+                </div>
+                <div className={styles.noteGridTable}>
+                  <div className={styles.noteGridKey}>Método de Pago:</div>
+                  <div className={styles.noteGridVal}>
+                    {PAYMENT_LABELS[selectedOrderNote.paymentMethod] ||
+                      selectedOrderNote.paymentMethod}
+                  </div>
+                  {selectedOrderNote.paymentBank && (
+                    <>
+                      <div className={styles.noteGridKey}>Banco Emisor:</div>
+                      <div className={styles.noteGridVal}>{selectedOrderNote.paymentBank}</div>
+                    </>
+                  )}
+                  {selectedOrderNote.paymentPhone && (
+                    <>
+                      <div className={styles.noteGridKey}>Teléfono Emisor:</div>
+                      <div className={styles.noteGridVal}>{selectedOrderNote.paymentPhone}</div>
+                    </>
+                  )}
+                  {selectedOrderNote.paymentDestDocument && (
+                    <>
+                      <div className={styles.noteGridKey}>Documento Destino:</div>
+                      <div className={styles.noteGridVal}>
+                        {selectedOrderNote.paymentDestDocument}
+                      </div>
+                    </>
+                  )}
+                  <div className={styles.noteGridKey}>N° Referencia / Hash:</div>
+                  <div className={styles.noteGridVal}>
+                    {selectedOrderNote.paymentReference || "—"}
+                  </div>
+                </div>
+
+                {selectedOrderNote.paymentScreenshot && (
+                  <div className={styles.notePaymentScreenshotRow}>
+                    <img
+                      src={selectedOrderNote.paymentScreenshot}
+                      alt="Comprobante de pago"
+                      className={styles.noteScreenshotImg}
+                    />
+                    <div style={{ fontSize: "0.8rem", color: "#374151" }}>
+                      <strong>Comprobante adjunto</strong>
+                      <div style={{ marginTop: "4px", wordBreak: "break-all", color: "#6b7280" }}>
+                        {selectedOrderNote.paymentScreenshot}
                       </div>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+                )}
+              </section>
 
-        {/* Delete Confirmation Modal */}
-        {productToDelete !== null && (
-          <div className={styles.modalBackdrop}>
-            <div className={styles.modalCard}>
-              <Trash2 size={44} color="#ef4444" style={{ margin: '0 auto 16px' }} />
-              <h3 className={styles.modalTitle}>¿Eliminar Producto?</h3>
-              <p className={styles.modalText}>
-                Esta acción no se puede deshacer. El producto será borrado permanentemente de la base de datos.
-              </p>
-              <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-                <button 
-                  type="button"
-                  onClick={() => setProductToDelete(null)}
-                  className={styles.modalCancelBtn}
-                >
-                  Cancelar
-                </button>
-                <button 
-                  type="button"
-                  onClick={confirmDeleteProduct}
-                  style={{
-                    padding: '10px 20px',
-                    background: '#ef4444',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Sí, Eliminar
-                </button>
+              {/* 4. PRODUCTOS ORDENADOS */}
+              <section>
+                <div className={styles.noteSectionHeader}>
+                  <div className={styles.noteSectionBar} />
+                  <h3 className={styles.noteSectionTitle}>4. Productos Ordenados</h3>
+                </div>
+                <div className={styles.noteProductsList}>
+                  {Array.isArray(selectedOrderNote.items) && selectedOrderNote.items.length > 0 ? (
+                    selectedOrderNote.items.map((item: any) => {
+                      const prod = getProductInfo(item);
+                      const unit = Number(item.price || 0);
+                      const qty = Number(item.quantity || 1);
+                      return (
+                        <div key={item.id} className={styles.noteProductCard}>
+                          <div className={styles.noteProductLeft}>
+                            {prod?.image && (
+                              <img
+                                src={prod.image}
+                                alt={prod.name || "Producto"}
+                                className={styles.noteProductThumb}
+                              />
+                            )}
+                            <div>
+                              <div className={styles.noteProductName}>
+                                {prod?.name || `Producto #${item.productId}`}
+                              </div>
+                              <div className={styles.noteProductMeta}>
+                                {prod?.color ? `Color: ${prod.color} | ` : ""}
+                                {prod?.collection ? `${prod.collection} | ` : ""}
+                                Cantidad: {qty}
+                              </div>
+                              <div className={styles.noteProductMeta}>
+                                Precio unitario: {formatEur(unit)}
+                              </div>
+                            </div>
+                          </div>
+                          <div className={styles.noteProductTotal}>{formatEur(unit * qty)}</div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className={styles.noteProductMeta}>
+                      Sin detalle de productos registrado.
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* Dark Summary Box */}
+              <div className={styles.noteSummaryBox}>
+                <div className={styles.noteSummarySub}>
+                  Subtotal: {formatEur(selectedOrderNote.totalUsd)} | Envío:{" "}
+                  {SHIPPING_LABELS[selectedOrderNote.shippingMethod] ||
+                    selectedOrderNote.shippingMethod}
+                </div>
+                <div className={styles.noteSummaryTotal}>
+                  TOTAL DEL PEDIDO: {formatEur(selectedOrderNote.totalUsd)}
+                </div>
+                <div className={styles.noteSummaryBs}>
+                  Equivalente BCV: {formatBs(selectedOrderNote.totalBs)}
+                </div>
               </div>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Logout Confirmation Modal */}
-        {showLogoutModal && (
-          <div className={styles.modalBackdrop}>
-            <div className={styles.modalCard}>
-              <LogOut size={44} style={{ margin: '0 auto 16px', color: 'var(--admin-text)' }} />
-              <h3 className={styles.modalTitle}>¿Cerrar Sesión?</h3>
-              <p className={styles.modalText}>
-                Tendrás que volver a ingresar tus credenciales para administrar la tienda.
-              </p>
-              <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-                <button 
+      {/* ================= SCREENSHOT LIGHTBOX ================= */}
+      {lightboxImage && (
+        <div className={styles.modalBackdrop} onClick={() => setLightboxImage(null)}>
+          <div className={styles.lightboxCard} onClick={(e) => e.stopPropagation()}>
+            <img src={lightboxImage} alt="Comprobante de pago" className={styles.lightboxImg} />
+            <div className={styles.lightboxActions}>
+              <a
+                href={lightboxImage}
+                target="_blank"
+                rel="noreferrer"
+                className={styles.primaryBtn}
+                style={{ textDecoration: "none" }}
+              >
+                <ExternalLink size={15} /> Abrir original
+              </a>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className={styles.secondaryBtn}
+              >
+                <X size={15} /> Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= ADD / EDIT PRODUCT MODAL ================= */}
+      {showProductModal && (
+        <div
+          className={styles.modalBackdrop}
+          onClick={() => {
+            if (!uploadingFiles) setShowProductModal(false);
+          }}
+        >
+          <div className={styles.formModalCard} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.formModalHeader}>
+              <h3 className={styles.formModalTitle}>
+                {editId ? "Editar Producto" : "Nuevo Producto"}
+              </h3>
+              <button
+                type="button"
+                className={styles.iconActionBtn}
+                onClick={() => {
+                  setShowProductModal(false);
+                  resetForm();
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProduct} className={styles.formModalBody}>
+              <div>
+                <label className={styles.fieldLabel}>Nombre *</label>
+                <input
+                  required
+                  placeholder="Ej. Cortez Aviator"
+                  className={styles.adminInput}
+                  value={newProductName}
+                  onChange={(e) => setNewProductName(e.target.value)}
+                />
+              </div>
+
+              <div className={styles.formRowTwo}>
+                <div>
+                  <label className={styles.fieldLabel}>Color</label>
+                  <input
+                    placeholder="Ej. Gold & Dark"
+                    className={styles.adminInput}
+                    value={newProductColor}
+                    onChange={(e) => setNewProductColor(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={styles.fieldLabel}>Colección</label>
+                  <input
+                    placeholder="Ej. Weird & Cool"
+                    className={styles.adminInput}
+                    value={newProductCollection}
+                    onChange={(e) => setNewProductCollection(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className={styles.formRowTwo}>
+                <div>
+                  <label className={styles.fieldLabel}>Precio (€) *</label>
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    placeholder="0.00"
+                    className={styles.adminInput}
+                    value={newProductPrice}
+                    onChange={(e) => setNewProductPrice(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={styles.fieldLabel}>Stock disponible *</label>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    placeholder="0"
+                    className={styles.adminInput}
+                    value={newProductStock}
+                    onChange={(e) => setNewProductStock(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {/* Category dropdown */}
+              <div style={{ position: "relative" }}>
+                <label className={styles.fieldLabel}>Categoría</label>
+                <button
                   type="button"
-                  onClick={() => setShowLogoutModal(false)}
-                  className={styles.modalCancelBtn}
+                  onClick={() => setCategoryOpen(!categoryOpen)}
+                  className={styles.adminInput}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    fontWeight: 500,
+                  }}
+                >
+                  <span>{newProductCategory || "Seleccionar categoría..."}</span>
+                  <ChevronsUpDown size={16} opacity={0.6} />
+                </button>
+                {categoryOpen && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: "100%",
+                      left: 0,
+                      width: "100%",
+                      marginTop: "4px",
+                      background: "var(--admin-card-bg)",
+                      border: "1px solid var(--admin-card-border)",
+                      borderRadius: "8px",
+                      boxShadow: "0 10px 25px rgba(0,0,0,0.25)",
+                      zIndex: 50,
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        padding: "8px 12px",
+                        borderBottom: "1px solid var(--admin-card-border)",
+                      }}
+                    >
+                      <Search size={15} opacity={0.5} style={{ marginRight: "8px" }} />
+                      <input
+                        placeholder="Buscar categoría..."
+                        value={categorySearch}
+                        onChange={(e) => setCategorySearch(e.target.value)}
+                        style={{
+                          border: "none",
+                          outline: "none",
+                          width: "100%",
+                          fontSize: "0.86rem",
+                          background: "transparent",
+                          color: "var(--admin-input-text)",
+                        }}
+                      />
+                    </div>
+                    <div style={{ padding: "4px" }}>
+                      {CATEGORIES.filter((c) =>
+                        c.toLowerCase().includes(categorySearch.toLowerCase())
+                      ).map((cat) => (
+                        <div
+                          key={cat}
+                          onClick={() => {
+                            setNewProductCategory(cat);
+                            setCategoryOpen(false);
+                            setCategorySearch("");
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            padding: "8px 10px",
+                            borderRadius: "6px",
+                            cursor: "pointer",
+                            fontSize: "0.85rem",
+                            color: "var(--admin-text)",
+                            background:
+                              newProductCategory === cat ? "var(--admin-header-bg)" : "transparent",
+                          }}
+                        >
+                          <Check
+                            size={15}
+                            style={{ marginRight: "8px", opacity: newProductCategory === cat ? 1 : 0 }}
+                          />
+                          {cat}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className={styles.fieldLabel}>Descripción (Opcional)</label>
+                <textarea
+                  placeholder="Describe materiales, medidas o detalles..."
+                  className={styles.adminInput}
+                  style={{ minHeight: "76px", resize: "vertical" }}
+                  value={newProductDesc}
+                  onChange={(e) => setNewProductDesc(e.target.value)}
+                />
+              </div>
+
+              {/* Photo Upload Section */}
+              <div className={styles.photoUploadSection}>
+                <div className={styles.photoSectionHeader}>
+                  <div className={styles.photoSectionTitle}>
+                    <ImageIcon size={16} />
+                    Fotografías del Producto
+                  </div>
+                </div>
+
+                <div className={styles.photoUploadBox}>
+                  <div className={styles.photoUploadLabel}>
+                    <span>Foto Principal</span>
+                    {!editId ? (
+                      <span className={styles.photoBadgeRequired}>Obligatoria</span>
+                    ) : (
+                      <span className={styles.photoBadgeOptional}>Requerida</span>
+                    )}
+                  </div>
+
+                  {mainImagePreview || existingMainImage ? (
+                    <div className={styles.mainPreviewCard}>
+                      <div className={styles.mainPreviewImgWrapper}>
+                        <img
+                          src={mainImagePreview || existingMainImage}
+                          alt="Foto Principal"
+                          className={styles.mainPreviewImg}
+                        />
+                      </div>
+                      <div className={styles.mainPreviewInfo}>
+                        <span className={styles.mainPreviewBadge}>
+                          <Check size={14} />{" "}
+                          {mainImagePreview ? "Foto nueva seleccionada" : "Foto guardada"}
+                        </span>
+                        <div className={styles.mainPreviewActions}>
+                          <label htmlFor="main-image-upload" className={styles.photoActionBtn}>
+                            <RefreshCcw size={13} />
+                            Cambiar
+                          </label>
+                          {mainImagePreview && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMainImageFile(null);
+                                setMainImagePreview("");
+                              }}
+                              className={`${styles.photoActionBtn} ${styles.photoActionBtnDanger}`}
+                            >
+                              <X size={13} />
+                              Deshacer
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        id="main-image-upload"
+                        type="file"
+                        accept="image/*"
+                        style={{ display: "none" }}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            setMainImageFile(file);
+                            setMainImagePreview(URL.createObjectURL(file));
+                          }
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label htmlFor="main-image-upload" className={styles.dropzoneCard}>
+                        <div className={styles.dropzoneIconWrapper}>
+                          <UploadCloud size={22} />
+                        </div>
+                        <span className={styles.dropzonePrompt}>Subir Foto Principal</span>
+                        <span className={styles.dropzoneHint}>Haz clic aquí para seleccionar</span>
+                      </label>
+                      <input
+                        id="main-image-upload"
+                        required={!editId}
+                        type="file"
+                        accept="image/*"
+                        style={{ display: "none" }}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            setMainImageFile(file);
+                            setMainImagePreview(URL.createObjectURL(file));
+                          }
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className={styles.photoUploadBox}>
+                  <div className={styles.photoUploadLabel}>
+                    <span>Galería Secundaria</span>
+                    <span className={styles.photoBadgeOptional}>
+                      {existingExtraImages.length + extraPreviews.length} foto(s)
+                    </span>
+                  </div>
+
+                  <div className={styles.galleryGrid}>
+                    {existingExtraImages.map((url, i) => (
+                      <div key={`existing-${i}`} className={styles.galleryItem}>
+                        <img src={url} alt={`Galería guardada ${i + 1}`} />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExistingExtra(i)}
+                          className={styles.galleryRemoveBtn}
+                          aria-label="Eliminar foto"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+                    {extraPreviews.map((url, i) => (
+                      <div key={`new-${i}`} className={styles.galleryItem}>
+                        <img src={url} alt={`Galería nueva ${i + 1}`} />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveNewExtra(i)}
+                          className={styles.galleryRemoveBtn}
+                          aria-label="Quitar foto"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+                    <label htmlFor="gallery-images-upload" className={styles.galleryAddBtn}>
+                      <ImagePlus size={19} />
+                      <span style={{ fontSize: "0.66rem", fontWeight: 600 }}>Añadir</span>
+                    </label>
+                  </div>
+
+                  <input
+                    id="gallery-images-upload"
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    style={{ display: "none" }}
+                    onChange={handleExtraFilesChange}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: "10px", marginTop: "8px" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowProductModal(false);
+                    resetForm();
+                  }}
+                  className={styles.secondaryBtn}
+                  style={{ flex: 1 }}
+                  disabled={uploadingFiles}
                 >
                   Cancelar
                 </button>
-                <button 
-                  type="button"
-                  onClick={handleLogout}
-                  style={{
-                    padding: '10px 20px',
-                    background: 'var(--admin-text)',
-                    color: 'var(--admin-bg)',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
+                <button
+                  type="submit"
+                  className={styles.primaryBtn}
+                  style={{ flex: 2 }}
+                  disabled={uploadingFiles}
                 >
-                  Sí, Salir
+                  {uploadingFiles ? (
+                    "Guardando..."
+                  ) : (
+                    <>
+                      <Save size={16} />
+                      {editId ? "Guardar Cambios" : "Crear Producto"}
+                    </>
+                  )}
                 </button>
               </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= DELETE CONFIRMATION MODAL ================= */}
+      {productToDelete !== null && (
+        <div className={styles.modalBackdrop}>
+          <div className={styles.modalCard}>
+            <Trash2 size={42} color="#ef4444" style={{ margin: "0 auto 14px" }} />
+            <h3 className={styles.modalTitle}>¿Eliminar Producto?</h3>
+            <p className={styles.modalText}>
+              Esta acción no se puede deshacer. El producto será borrado permanentemente.
+            </p>
+            <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
+              <button
+                type="button"
+                onClick={() => setProductToDelete(null)}
+                className={styles.modalCancelBtn}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteProduct}
+                style={{
+                  padding: "10px 20px",
+                  background: "#ef4444",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "8px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Sí, Eliminar
+              </button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* ================= LOGOUT CONFIRMATION MODAL ================= */}
+      {showLogoutModal && (
+        <div className={styles.modalBackdrop}>
+          <div className={styles.modalCard}>
+            <LogOut size={42} style={{ margin: "0 auto 14px", color: "var(--admin-text)" }} />
+            <h3 className={styles.modalTitle}>¿Cerrar Sesión?</h3>
+            <p className={styles.modalText}>
+              Tendrás que volver a ingresar tus credenciales para administrar la tienda.
+            </p>
+            <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
+              <button
+                type="button"
+                onClick={() => setShowLogoutModal(false)}
+                className={styles.modalCancelBtn}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className={styles.primaryBtn}
+              >
+                Sí, Salir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

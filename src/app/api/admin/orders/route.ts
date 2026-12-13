@@ -7,7 +7,11 @@ export async function GET() {
   try {
     const orders = await prisma.order.findMany({
       include: {
-        items: true
+        items: {
+          include: {
+            product: true
+          }
+        }
       },
       orderBy: {
         createdAt: 'desc'
