@@ -1071,6 +1071,7 @@ export default function AdminPanel() {
                                   type="number"
                                   min={0}
                                   value={qty}
+                                  onWheel={(e) => e.currentTarget.blur()}
                                   onChange={(e) => handleUpdateStock(p.id, Number(e.target.value))}
                                   className={styles.stepperInput}
                                 />
@@ -1456,10 +1457,12 @@ export default function AdminPanel() {
                   <input
                     required
                     type="number"
+                    min={0}
                     step="0.01"
                     placeholder="0.00"
                     className={styles.adminInput}
                     value={newProductPrice}
+                    onWheel={(e) => e.currentTarget.blur()}
                     onChange={(e) => setNewProductPrice(e.target.value)}
                   />
                 </div>
@@ -1472,6 +1475,7 @@ export default function AdminPanel() {
                     placeholder="0"
                     className={styles.adminInput}
                     value={newProductStock}
+                    onWheel={(e) => e.currentTarget.blur()}
                     onChange={(e) => setNewProductStock(e.target.value)}
                   />
                 </div>
