@@ -135,13 +135,19 @@ export default function AdminPanel() {
   const fetchData = async () => {
     try {
       const [resOrders, resProducts] = await Promise.all([
-        fetch("/api/admin/orders"),
-        fetch("/api/products?all=true"),
+        fetch("/api/admin/orders", { cache: "no-store" }),
+        fetch("/api/products?all=true", { cache: "no-store" }),
       ]);
       const dataOrders = await resOrders.json();
       const dataProducts = await resProducts.json();
 
-      if (dataOrders.orders) setOrders(dataOrders.orders);
+      if (dataOrders.orders) {
+        setOrders(dataOrders.orders);
+        setSelectedOrderNote((prev: any) => {
+          if (!prev) return null;
+          return dataOrders.orders.find((o: any) => o.id === prev.id) || prev;
+        });
+      }
       if (dataProducts.products) setProducts(dataProducts.products);
     } catch (error) {
       console.error(error);
@@ -158,6 +164,27 @@ export default function AdminPanel() {
       setLoading(false);
     }
   }, []);
+
+  // Auto-refresh orders & inventory in real time without manual button
+  useEffect(() => {
+    if (!isLoggedIn) return;
+
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchData();
+      }
+    };
+
+    const interval = setInterval(refreshIfVisible, 5000);
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+    };
+  }, [isLoggedIn]);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -627,10 +654,6 @@ export default function AdminPanel() {
                     Revisa pagos, comprobantes y genera notas de entrega listas para PDF.
                   </p>
                 </div>
-                <button type="button" onClick={fetchData} className={styles.secondaryBtn}>
-                  <RefreshCcw size={15} />
-                  Actualizar
-                </button>
               </div>
 
               {/* KPI Stats */}
