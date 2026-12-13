@@ -1399,12 +1399,7 @@ export default function AdminPanel() {
 
       {/* ================= ADD / EDIT PRODUCT MODAL ================= */}
       {showProductModal && (
-        <div
-          className={styles.modalBackdrop}
-          onClick={() => {
-            if (!uploadingFiles) setShowProductModal(false);
-          }}
-        >
+        <div className={styles.modalBackdrop}>
           <div className={styles.formModalCard} onClick={(e) => e.stopPropagation()}>
             <div className={styles.formModalHeader}>
               <h3 className={styles.formModalTitle}>
