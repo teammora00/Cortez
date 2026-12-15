@@ -800,6 +800,11 @@ export default function AdminPanel() {
                           <span className={styles.clientSub}>
                             {order.documentType}-{order.documentNumber}
                           </span>
+                          {order.email && (
+                            <span className={styles.clientSub} style={{ wordBreak: "break-all" }}>
+                              {order.email}
+                            </span>
+                          )}
                         </div>
                         <div className={styles.orderBlock}>
                           <span className={styles.sectionTitle}>Envío / Entrega</span>
@@ -1213,6 +1218,12 @@ export default function AdminPanel() {
                   <div className={styles.noteGridVal}>
                     {selectedOrderNote.documentType}-{selectedOrderNote.documentNumber}
                   </div>
+                  {selectedOrderNote.email && (
+                    <>
+                      <div className={styles.noteGridKey}>Correo Electrónico:</div>
+                      <div className={styles.noteGridVal}>{selectedOrderNote.email}</div>
+                    </>
+                  )}
                   {selectedOrderNote.paymentPhone && (
                     <>
                       <div className={styles.noteGridKey}>Teléfono / WhatsApp:</div>

@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from '@/lib/prisma';
+import { sendOrderStatusEmail } from '@/lib/email';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -50,10 +49,24 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ error: "Status is required" }, { status: 400 });
     }
 
+    const existingOrder = await prisma.order.findUnique({ where: { id: orderId } });
+
     const updatedOrder = await prisma.order.update({
       where: { id: orderId },
       data: { status }
     });
+
+    if (updatedOrder.email && existingOrder?.status !== status) {
+      await sendOrderStatusEmail({
+        id: updatedOrder.id,
+        email: updatedOrder.email,
+        firstName: updatedOrder.firstName,
+        lastName: updatedOrder.lastName,
+        status: updatedOrder.status,
+        totalUsd: updatedOrder.totalUsd,
+        totalBs: updatedOrder.totalBs,
+      });
+    }
 
     return NextResponse.json({ success: true, order: updatedOrder });
   } catch (error) {

@@ -87,6 +87,7 @@ export default function CartPage() {
   // Form State
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
+  const [email, setEmail] = useState("");
   const [docType, setDocType] = useState("V");
   const [docNumber, setDocNumber] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("PAGO_MOVIL");
@@ -175,6 +176,21 @@ export default function CartPage() {
         if (data.rate) setUsdtRate(data.rate);
       })
       .catch(e => console.error(e));
+
+    // Pre-fill billing info if user is signed in
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.user) {
+          setEmail(prev => prev || data.user.email || "");
+          if (data.user.name) {
+            const parts = String(data.user.name).trim().split(/\s+/);
+            setFirstName(prev => prev || parts[0] || "");
+            setLastName(prev => prev || parts.slice(1).join(" ") || "");
+          }
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const subtotalEur = items.reduce((acc, item) => acc + (item.price * item.quantity), 0);
@@ -190,6 +206,10 @@ export default function CartPage() {
     }
     if (!lastName.trim()) {
       showAlert("Por favor ingresa tu apellido para continuar con la facturación y entrega.", "Apellido Requerido", "warning");
+      return false;
+    }
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      showAlert("Por favor ingresa un correo electrónico válido para enviarte la confirmación y el estado de tu orden.", "Correo Requerido", "warning");
       return false;
     }
     if (!docNumber.trim()) {
@@ -258,6 +278,7 @@ export default function CartPage() {
     const formData = new FormData();
     formData.append("firstName", firstName);
     formData.append("lastName", lastName);
+    formData.append("email", email.trim().toLowerCase());
     formData.append("documentType", docType);
     formData.append("documentNumber", docNumber);
     formData.append("paymentMethod", paymentMethod);
@@ -570,6 +591,18 @@ export default function CartPage() {
                     </div>
                   </div>
                   
+                  <div className={styles.formGroup}>
+                    <label>Correo Electrónico * <span style={{ fontWeight: 400, opacity: 0.7 }}>(Para recibir confirmación y estado de tu orden)</span></label>
+                    <input
+                      required
+                      type="email"
+                      className="input-field"
+                      placeholder="tucorreo@ejemplo.com"
+                      value={email}
+                      onChange={e => setEmail(e.target.value)}
+                    />
+                  </div>
+
                   <div className={styles.formGroup}>
                     <label>Cédula de Identidad *</label>
                     <div className={styles.documentGroup}>

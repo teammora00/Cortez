@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ShoppingBag, Menu, X } from "lucide-react";
+import { ShoppingBag, Menu, X, User } from "lucide-react";
 import { useCartStore } from "@/store/cart";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -266,8 +266,24 @@ export default function Navbar({ isSuccessPage = false }: { isSuccessPage?: bool
             </Link>
           </div>
 
-          {/* RIGHT SLOT: Cart Icon & Count */}
-          <div style={{ display: "flex", alignItems: "center", zIndex: 2 }}>
+          {/* RIGHT SLOT: Account & Cart Icons */}
+          <div style={{ display: "flex", alignItems: "center", gap: "4px", zIndex: 2 }}>
+            <Link
+              href="/account"
+              onClick={() => setMobileMenuOpen(false)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                color: "var(--text-primary)",
+                padding: "8px",
+                borderRadius: "8px",
+                transition: "background 0.2s ease"
+              }}
+              aria-label="Mi cuenta"
+              title="Mi cuenta"
+            >
+              <User size={21} strokeWidth={1.6} />
+            </Link>
             {!isSuccessPage && (
               <Link
                 href="/cart"
@@ -359,6 +375,25 @@ export default function Navbar({ isSuccessPage = false }: { isSuccessPage?: bool
               </Link>
 
               <div style={{ height: "1px", background: "var(--border-color)", margin: "10px 0" }} />
+
+              <Link
+                href="/account"
+                onClick={() => setMobileMenuOpen(false)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "10px",
+                  fontSize: "1.1rem",
+                  fontWeight: 600,
+                  color: "var(--text-primary)",
+                  padding: "12px 16px",
+                  background: "var(--surface-color)",
+                  borderRadius: "10px"
+                }}
+              >
+                <User size={20} />
+                <span>Mi Cuenta</span>
+              </Link>
 
               <Link
                 href="/cart"
