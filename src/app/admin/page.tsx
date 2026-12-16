@@ -31,6 +31,8 @@ import {
   CheckCircle2,
   DollarSign,
   AlertTriangle,
+  Users,
+  Mail,
 } from "lucide-react";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -86,8 +88,9 @@ function formatBs(value: number) {
 export default function AdminPanel() {
   const [orders, setOrders] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
+  const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"ORDENES" | "INVENTARIO">("ORDENES");
+  const [activeTab, setActiveTab] = useState<"ORDENES" | "INVENTARIO" | "CLIENTES">("ORDENES");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Filters & search
@@ -97,6 +100,7 @@ export default function AdminPanel() {
   const [orderSearch, setOrderSearch] = useState("");
   const [inventoryCategory, setInventoryCategory] = useState<"ALL" | "LENTES" | "ACCESORIOS">("ALL");
   const [inventorySearch, setInventorySearch] = useState("");
+  const [customerSearch, setCustomerSearch] = useState("");
 
   // Modals
   const [productToDelete, setProductToDelete] = useState<number | null>(null);
@@ -134,12 +138,14 @@ export default function AdminPanel() {
 
   const fetchData = async () => {
     try {
-      const [resOrders, resProducts] = await Promise.all([
+      const [resOrders, resProducts, resUsers] = await Promise.all([
         fetch("/api/admin/orders", { cache: "no-store" }),
         fetch("/api/products?all=true", { cache: "no-store" }),
+        fetch("/api/admin/users", { cache: "no-store" }),
       ]);
       const dataOrders = await resOrders.json();
       const dataProducts = await resProducts.json();
+      const dataUsers = await resUsers.json();
 
       if (dataOrders.orders) {
         setOrders(dataOrders.orders);
@@ -149,6 +155,7 @@ export default function AdminPanel() {
         });
       }
       if (dataProducts.products) setProducts(dataProducts.products);
+      if (dataUsers.users) setUsers(dataUsers.users);
     } catch (error) {
       console.error(error);
     } finally {
@@ -459,6 +466,62 @@ export default function AdminPanel() {
     return products.find((p) => p.id === item.productId) || null;
   };
 
+  // Enriched registered customers with order statistics
+  const enrichedUsers = useMemo(() => {
+    return users.map((u) => {
+      const emailLower = String(u.email || "").toLowerCase();
+      const userOrders = orders.filter(
+        (o) =>
+          o.userId === u.id ||
+          (o.email && String(o.email).toLowerCase() === emailLower)
+      );
+      const validOrders = userOrders.filter(
+        (o) => o.status !== "REJECTED" && o.status !== "ARCHIVED"
+      );
+      const totalSpentUsd = validOrders.reduce(
+        (acc, o) => acc + Number(o.totalUsd || 0),
+        0
+      );
+      const lastOrderAt = userOrders.length > 0 ? userOrders[0].createdAt : null;
+      return {
+        ...u,
+        ordersCount: userOrders.length,
+        totalSpentUsd,
+        lastOrderAt,
+      };
+    });
+  }, [users, orders]);
+
+  const customersWithOrdersCount = useMemo(
+    () => enrichedUsers.filter((u) => u.ordersCount > 0).length,
+    [enrichedUsers]
+  );
+
+  const recentCustomersCount = useMemo(() => {
+    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    return enrichedUsers.filter((u) => {
+      const ts = new Date(u.createdAt).getTime();
+      return !isNaN(ts) && ts >= sevenDaysAgo;
+    }).length;
+  }, [enrichedUsers]);
+
+  const registeredRevenueUsd = useMemo(
+    () => enrichedUsers.reduce((acc, u) => acc + u.totalSpentUsd, 0),
+    [enrichedUsers]
+  );
+
+  const filteredUsers = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return enrichedUsers;
+    return enrichedUsers.filter((u) => {
+      const haystack = [String(u.id), `#${u.id}`, u.name, u.email]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [enrichedUsers, customerSearch]);
+
   if (loading) {
     return (
       <div
@@ -588,7 +651,7 @@ export default function AdminPanel() {
                   </button>
                 )}
               </div>
-              <span className={styles.brandSub}>Gestión de pedidos e inventario</span>
+              <span className={styles.brandSub}>Pedidos, inventario y clientes</span>
             </div>
 
             <nav className={styles.sidebarNav}>
@@ -622,6 +685,21 @@ export default function AdminPanel() {
                   Inventario
                 </span>
                 <span className={styles.navBadge}>{products.length}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("CLIENTES");
+                  setSidebarOpen(false);
+                }}
+                className={`${styles.navItem} ${activeTab === "CLIENTES" ? styles.navItemActive : ""}`}
+              >
+                <span className={styles.navItemLeft}>
+                  <Users size={18} />
+                  Clientes
+                </span>
+                <span className={styles.navBadge}>{users.length}</span>
               </button>
             </nav>
           </div>
@@ -1134,6 +1212,192 @@ export default function AdminPanel() {
                                   <Trash2 size={17} />
                                 </button>
                               </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= TAB 3: CLIENTES REGISTRADOS ================= */}
+          {activeTab === "CLIENTES" && (
+            <div>
+              <div className={styles.pageHeader}>
+                <div>
+                  <h1 className={styles.pageTitle}>Clientes Registrados</h1>
+                  <p className={styles.pageSubtitle}>
+                    Lista en vivo de cuentas creadas en la tienda web, correos de contacto e historial de compras.
+                  </p>
+                </div>
+              </div>
+
+              {/* Customers KPIs */}
+              <div className={styles.statsGrid}>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Total registrados</span>
+                    <Users size={15} />
+                  </div>
+                  <div className={styles.statValue}>{users.length}</div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Con compras</span>
+                    <ShoppingBag size={15} />
+                  </div>
+                  <div className={styles.statValue} style={{ color: "#10b981" }}>
+                    {customersWithOrdersCount}
+                  </div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Nuevos (7 días)</span>
+                    <Clock size={15} />
+                  </div>
+                  <div className={styles.statValue}>{recentCustomersCount}</div>
+                </div>
+                <div className={styles.statCard}>
+                  <div className={styles.statLabel}>
+                    <span>Compras registrados</span>
+                    <DollarSign size={15} />
+                  </div>
+                  <div className={styles.statValue}>€{registeredRevenueUsd.toFixed(2)}</div>
+                </div>
+              </div>
+
+              {/* Search Toolbar */}
+              <div className={styles.toolbar}>
+                <div style={{ fontSize: "0.86rem", color: "var(--admin-text-muted)", fontWeight: 600 }}>
+                  Mostrando {filteredUsers.length} de {users.length} cliente(s)
+                </div>
+                <div className={styles.searchBox}>
+                  <Search size={15} className={styles.searchIcon} />
+                  <input
+                    type="text"
+                    value={customerSearch}
+                    onChange={(e) => setCustomerSearch(e.target.value)}
+                    placeholder="Buscar por nombre, correo o #ID..."
+                    className={styles.searchInput}
+                  />
+                </div>
+              </div>
+
+              {/* Customers Table */}
+              {filteredUsers.length === 0 ? (
+                <div className={styles.emptyState}>
+                  <Users size={40} opacity={0.35} />
+                  <div style={{ fontWeight: 700, fontSize: "1rem", color: "var(--admin-text)" }}>
+                    {users.length === 0
+                      ? "Aún no hay clientes registrados en la web"
+                      : "No se encontraron clientes con esa búsqueda"}
+                  </div>
+                  <div style={{ fontSize: "0.86rem" }}>
+                    Cuando un usuario cree una cuenta en /account, aparecerá aquí automáticamente.
+                  </div>
+                </div>
+              ) : (
+                <div className={styles.tableWrapper}>
+                  <table className={styles.adminTable}>
+                    <thead>
+                      <tr>
+                        <th>Cliente</th>
+                        <th>Correo Electrónico</th>
+                        <th>Fecha de Registro</th>
+                        <th style={{ textAlign: "center" }}>Órdenes</th>
+                        <th>Total Comprado</th>
+                        <th>Última Compra</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredUsers.map((u) => {
+                        const initials = String(u.name || "C")
+                          .trim()
+                          .split(/\s+/)
+                          .slice(0, 2)
+                          .map((part) => part[0]?.toUpperCase() || "")
+                          .join("");
+
+                        return (
+                          <tr key={u.id}>
+                            <td>
+                              <div className={styles.productCell}>
+                                <div
+                                  style={{
+                                    width: "40px",
+                                    height: "40px",
+                                    borderRadius: "50%",
+                                    background: "var(--admin-active-bg)",
+                                    color: "var(--admin-active-text)",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    fontWeight: 800,
+                                    fontSize: "0.84rem",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {initials || "C"}
+                                </div>
+                                <div>
+                                  <div style={{ fontWeight: 700, fontSize: "0.94rem" }}>
+                                    {u.name}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: "0.75rem",
+                                      color: "var(--admin-text-muted)",
+                                    }}
+                                  >
+                                    ID #{u.id}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <a
+                                href={`mailto:${u.email}`}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  color: "var(--admin-text)",
+                                  textDecoration: "none",
+                                  fontWeight: 500,
+                                }}
+                              >
+                                <Mail size={14} style={{ color: "var(--admin-text-muted)" }} />
+                                {u.email}
+                              </a>
+                            </td>
+                            <td style={{ fontSize: "0.84rem", color: "var(--admin-text-muted)" }}>
+                              {formatDate(u.createdAt)}
+                            </td>
+                            <td style={{ textAlign: "center" }}>
+                              <span
+                                className={`${styles.statusBadge} ${
+                                  u.ordersCount > 0 ? styles.badgeInStock : ""
+                                }`}
+                                style={
+                                  u.ordersCount === 0
+                                    ? {
+                                        background: "var(--admin-header-bg)",
+                                        color: "var(--admin-text-muted)",
+                                      }
+                                    : undefined
+                                }
+                              >
+                                {u.ordersCount}
+                              </span>
+                            </td>
+                            <td style={{ fontWeight: 700 }}>
+                              €{Number(u.totalSpentUsd || 0).toFixed(2)}
+                            </td>
+                            <td style={{ fontSize: "0.84rem", color: "var(--admin-text-muted)" }}>
+                              {u.lastOrderAt ? formatDate(u.lastOrderAt) : "Sin compras"}
                             </td>
                           </tr>
                         );
