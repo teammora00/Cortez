@@ -101,6 +101,7 @@ export default function AdminPanel() {
   const [inventoryCategory, setInventoryCategory] = useState<"ALL" | "LENTES" | "ACCESORIOS">("ALL");
   const [inventorySearch, setInventorySearch] = useState("");
   const [customerSearch, setCustomerSearch] = useState("");
+  const [nowTs, setNowTs] = useState<number>(0);
 
   // Modals
   const [productToDelete, setProductToDelete] = useState<number | null>(null);
@@ -156,6 +157,7 @@ export default function AdminPanel() {
       }
       if (dataProducts.products) setProducts(dataProducts.products);
       if (dataUsers.users) setUsers(dataUsers.users);
+      setNowTs(Date.now());
     } catch (error) {
       console.error(error);
     } finally {
@@ -498,12 +500,13 @@ export default function AdminPanel() {
   );
 
   const recentCustomersCount = useMemo(() => {
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    if (!nowTs) return 0;
+    const sevenDaysAgo = nowTs - 7 * 24 * 60 * 60 * 1000;
     return enrichedUsers.filter((u) => {
       const ts = new Date(u.createdAt).getTime();
       return !isNaN(ts) && ts >= sevenDaysAgo;
     }).length;
-  }, [enrichedUsers]);
+  }, [enrichedUsers, nowTs]);
 
   const registeredRevenueUsd = useMemo(
     () => enrichedUsers.reduce((acc, u) => acc + u.totalSpentUsd, 0),
